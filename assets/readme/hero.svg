@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" width="100%" role="img" aria-labelledby="heroTitle heroDesc">
+  <title id="heroTitle">jcLFG · 队伍查找器增强</title>
+  <desc id="heroDesc">左侧标题为 jcLFG 队伍查找器增强，说明是往游戏自带的寻求组队里补信息、加筛选、加操作，不新开窗口。右侧对比同一行队伍：原生只有队长名字，增强后多出青色的等级 60、橙色的地区杜隆塔尔，以及占满整行的队伍备注原文。下方是坦克、治疗、输出三个筛选开关，标注 194 条筛到 73 条。</desc>
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0e1118"/>
+      <stop offset="0.55" stop-color="#131722"/>
+      <stop offset="1" stop-color="#0f1520"/>
+    </linearGradient>
+    <linearGradient id="goldline" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#e6bd77"/>
+      <stop offset="0.62" stop-color="#e8873d"/>
+      <stop offset="1" stop-color="#6fe3e0"/>
+    </linearGradient>
+    <linearGradient id="rowbg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1e2532"/>
+      <stop offset="1" stop-color="#181e29"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="480" fill="url(#bg)"/>
+  <rect x="0" y="474" width="1200" height="6" fill="url(#goldline)" opacity="0.85"/>
+
+  <!-- 左：标题区 -->
+  <g font-family="'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',system-ui,sans-serif">
+    <text x="64" y="86" fill="#7c8496" font-size="17" letter-spacing="2.4" font-weight="600">WOW FOREVER · INTERFACE 16001</text>
+    <text x="60" y="184" fill="#f4f6fa" font-size="96" font-weight="800" letter-spacing="-2">jcLFG</text>
+    <text x="64" y="230" fill="#e6bd77" font-size="34" font-weight="700">队伍查找器增强</text>
+    <text x="64" y="288" fill="#9aa3b6" font-size="21">往游戏自带的「寻求组队」里补信息、加筛选、加操作。</text>
+    <text x="64" y="320" fill="#9aa3b6" font-size="21">不新开窗口，不替换界面，不改操作习惯。</text>
+
+    <g font-size="18" font-weight="600">
+      <rect x="64" y="356" width="114" height="40" rx="8" fill="#1a2029" stroke="#2c3446"/>
+      <text x="121" y="383" fill="#6fe3e0" text-anchor="middle">等级 · 地区</text>
+      <rect x="188" y="356" width="106" height="40" rx="8" fill="#1a2029" stroke="#2c3446"/>
+      <text x="241" y="383" fill="#cfd6e6" text-anchor="middle">备注原文</text>
+      <rect x="304" y="356" width="106" height="40" rx="8" fill="#1a2029" stroke="#2c3446"/>
+      <text x="357" y="383" fill="#cfd6e6" text-anchor="middle">一键密语</text>
+      <rect x="420" y="356" width="106" height="40" rx="8" fill="#1a2029" stroke="#2c3446"/>
+      <text x="473" y="383" fill="#e8873d" text-anchor="middle">手柄可走</text>
+    </g>
+  </g>
+
+  <!-- 右：同一行的原生 vs 增强 -->
+  <g font-family="'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',system-ui,sans-serif">
+    <rect x="620" y="56" width="516" height="376" rx="18" fill="#141a24" stroke="#2a3245"/>
+    <text x="648" y="94" fill="#7c8496" font-size="16" letter-spacing="1.6">寻求组队 · 队伍列表</text>
+
+    <rect x="648" y="112" width="460" height="56" rx="8" fill="#171c26" stroke="#39414f" stroke-dasharray="5 5"/>
+    <text x="666" y="147" fill="#7f8797" font-size="22">队长名字</text>
+    <text x="1082" y="147" fill="#5c6474" font-size="15" text-anchor="end">原生只有这一行</text>
+
+    <rect x="648" y="182" width="460" height="96" rx="10" fill="url(#rowbg)" stroke="#e6bd77" stroke-opacity="0.65"/>
+    <text x="666" y="224" fill="#6fe3e0" font-size="36" font-weight="800">60</text>
+    <text x="716" y="222" fill="#5c6474" font-size="26">·</text>
+    <text x="734" y="224" fill="#e8873d" font-size="34" font-weight="700">杜隆塔尔</text>
+    <text x="666" y="262" fill="#dfe5f2" font-size="19">黑上全通拍团　散IO　主IOO副50　JJ30…</text>
+
+    <line x1="648" y1="300" x2="1082" y2="300" stroke="#242b3a"/>
+
+    <g font-size="19" font-weight="700">
+      <rect x="648" y="316" width="60" height="42" rx="8" fill="#262d3d" stroke="#e6bd77" stroke-opacity="0.55"/>
+      <text x="678" y="344" fill="#e6bd77" text-anchor="middle">坦</text>
+      <rect x="716" y="316" width="60" height="42" rx="8" fill="#262d3d" stroke="#39414f"/>
+      <text x="746" y="344" fill="#9aa3b6" text-anchor="middle">疗</text>
+      <rect x="784" y="316" width="60" height="42" rx="8" fill="#262d3d" stroke="#39414f"/>
+      <text x="814" y="344" fill="#9aa3b6" text-anchor="middle">攻</text>
+    </g>
+
+    <text x="1082" y="344" text-anchor="end" font-size="19" font-family="'PingFang SC','Microsoft YaHei',system-ui,sans-serif"><tspan fill="#7c8496">194 条</tspan><tspan fill="#e6bd77">  →  </tspan><tspan fill="#6fe3e0" font-weight="700" font-size="21">73 条</tspan></text>
+
+    <text x="648" y="398" fill="#8b93a4" font-size="17">点一下立刻生效：只把通过筛选的条目交给客户端去建行</text>
+  </g>
+</svg>
