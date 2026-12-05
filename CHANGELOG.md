@@ -2,29 +2,37 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · version 号遵循 `主.次.修`。
 
-## 1.3.3 — 同一处 hasSelf 报错，根因定位（无限服 / Forever 1.60.1）
+## 1.3.3 — 同一处 hasSelf 报错，根因定在「往暴雪帧挂脚本 / 写字段」（无限服 / Forever 1.60.1）
 
 2026-12-06
 
 ### 修复
 
-- 1.3.2 之后**同一个玩家**仍报 `Blizzard_LFGVanilla_Browse.lua:1362`，这次的栈**整条是暴雪的**
+- 同一位玩家在 1.3.2 之后仍报 `Blizzard_LFGVanilla_Browse.lua:1362`，栈**整条是暴雪的**
   （`Browse.lua:139 → 150 → 180 → SortSearchResults:1459 → sort → 比较器:1362`），一个 jcLFG 帧都没有，
-  却写着 `while execution tainted by 'jcLFG'` —— taint 不在「插件调用暴雪」，而在**槽位里那个函数值**：
-  把 `LFGBrowseFrame.UpdateResultList` / `C_LFGList.GetFilteredSearchResults` 换成插件闭包，
-  再写回原生也是一次赋值、洗不掉，本次会话里暴雪自己读出来的函数一直带菌，
-  它内部 `sort` 比较 secret 的 `hasSelf` 就被拒。
-- 1.3.2 的洞在判据：`GetSearchResults()` 返回空表（刚点开面板、还没结果）时判成「不受限」→ 照写槽位。
-- 这一版把判据反过来：**只有确认干净才允许写**。探测改成三态 `clean / restricted / unknown`，
-  空列表与读不出一律算「不许碰」；包装、重建、行内装饰、`hooksecurefunc`、OnShow/OnHide
-  全部延后到确认干净之后 —— 受限账号里插件代码一次都不进暴雪的构建。
-- 附带：`C_LFGList.GetSearchResults` 两种返回形状都接；`Data.Result` / `Data.Members` 入口统一挡机密 id
-  （行内按钮、一键密语、绑定键、手柄面板共 6 处调用点一起受益）。
+  却写着 `while execution tainted by 'jcLFG'`。
+- 这个客户端（Forever 1.60.1）的规则是：**在暴雪帧上挂脚本钩子、或往暴雪帧上写字段，会把那条执行链弄脏**，
+  之后暴雪自己在机密值上做比较就被拒。同客户端两个插件的更新日志逐字印证：
+  Wonderbar（`CharacterFrame:HookScript` → taints the *entire* dispatch，报同一句 secret 比较错误）与
+  ForeverUI（把备注写到暴雪帧上 → tainted them，同样报 secret 比较 + tainted）。
+- 本插件两样都占了，而且正好落在报错的那条链上：
+  ① `LFGBrowseFrame:HookScript("OnShow"/"OnHide")` —— 列表重建会让窗口**闪一下 Hide**，
+     于是每次构建都进插件 Lua，构建链在 `sort` 之前就带菌；
+  ② 往 `LFGBrowseFrame` 写 `jcOriginalUpdate` / `jcWrappedFn` / `jcFilterBtn` / `jcWhisperAtBottom` / `jcDropped`。
+  1.3.0 / 1.3.1 / 1.3.2 三次修法都只在「怎么调用暴雪函数」上打转，从没动这两处 —— 所以同一玩家三次都炸。
+- 这一版**把这两样整个撤掉**：面板开合改由插件自己的 0.5 秒观察（只读 `IsShown()`，不挂任何脚本）；
+  帧状态全部移进插件自己的弱键表。暴雪的构建路径里不再出现任何 jcLFG 代码。
+- 筛选仍靠临时换 `GetFilteredSearchResults`（那是写暴雪接口），所以保留「只有确认干净才写」的判据，
+  并把探测从「只看 `hasSelf`」加严到「首尾两条 × 六个字段」；字段缺失按判不准处理，不赌。
 
 ### 新增
 
 - `/jclfg 诊断`：打出探测状态、结果条数、槽位是否已包装、观察点是否已挂。
-  玩家下次报错时跑一次，就能确认是「判不准/受限/干净」里的哪一种。
+
+### 说明
+
+- 本机造不出 ChatMessagingLockdown，**真·受限账号下的行为仍未实测**。这一版按同客户端的公开机制改，
+  不是「复现后修好」。
 
 ## 1.3.2 — 聊天限制账号的列表报错（无限服 / Forever 1.60.1）
 

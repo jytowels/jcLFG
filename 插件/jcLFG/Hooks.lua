@@ -36,24 +36,36 @@ local ready = false
 local queued = false
 local applying = false
 
--- 聊天受限（客户端的 ChatMessagingLockdown）期间，C_LFGList.GetSearchResultInfo 的字段是
--- 机密值。这时暴雪自己的 UpdateResultList 一旦被我们的包装放进插件调用链，它内部 sort
--- 比较 hasSelf 就会被拒 —— 2026-12-03 外部玩家报的 `Blizzard_LFGVanilla_Browse.lua:1362` 就是这条。
+-- 关于列表帧的状态一律放这张表，**绝不往暴雪帧上写字段**（原因见上面那段根因）。
+-- 弱键：帧被回收时记录一起走。
+local frameState = setmetatable({}, { __mode = "k" })
+local function st(f)
+    local t = frameState[f]
+    if not t then t = {}; frameState[f] = t end
+    return t
+end
+
+-- ★ 根因（2026-12-06 第三次排查，两个同客户端插件的更新日志互证，不再是推测）：
 --
--- 2026-12-05 外部玩家再报同一条，栈停在 1.3.1 的「安全屏障」里（Hooks.lua:1008）：
--- **securecallmethod 挡不住机密值比较**。它只是换了个调用方式，执行仍在 jcLFG 名下，
--- 暴雪的 sort 照样拒绝。所以受限时唯一可靠的做法是**一次都不调用暴雪构建**：
--- 只把槽位交还原生就返回，本次列表保持原样；之后每次刷新由暴雪从自己的栈调原生函数。
--- 2026-12-06 同一个玩家在 1.3.2 上报的栈把根因定死了：整条栈是暴雪的
--- （Browse.lua:139 → 150 → 180 → SortSearchResults:1459 → sort → 比较器:1362），
--- **插件帧一个都没有**，却写着 `while execution tainted by 'jcLFG'`。
--- 说明 taint 不在「我们调它」，而在**槽位里那个函数值**：
---   f.UpdateResultList = 我们的闭包、C_LFGList.GetFilteredSearchResults = 我们的闭包，
---   这两次赋值让读出来的函数值带上 jcLFG 的 taint；把 original 写回去同样是一次赋值，
---   洗不掉 —— 本次会话永久带菌。之后暴雪从自己的栈刷新，读到的仍是带菌值，
---   整条执行链算 tainted，里面 sort 比较 secret 的 hasSelf 就被拒。
--- 所以判据只有一个：**确认干净才允许写**，判不准（登录后还没结果、列表空）按受限处理。
--- 1.3.2 的洞就在这儿 —— 空表时原来 return false（当干净），玩家点开面板那一刻正好是空的。
+-- 这个客户端（Forever 1.60.1）在聊天受限（ChatMessagingLockdown）时把列表字段标成机密值，
+-- 而**在暴雪帧上挂脚本钩子 / 往暴雪帧上写字段，会把那条执行链弄脏**，之后暴雪自己的代码
+-- 在机密值上做比较就直接被拒。同款客户端上两个插件踩的都是这一条：
+--   · Wonderbar：「an insecure script hook on a Blizzard frame taints the *entire* OnShow
+--     dispatch — including Blizzard's own body」，报错正是「compare a secret number value,
+--     while execution tainted」；
+--   · ForeverUI：「was writing its own notes onto the default player, target and nameplate
+--     frames, which tainted them」，同样报 secret 比较 + tainted。
+--
+-- 本插件两样都占了，而且正好落在报错的那条链上：
+--   1) `LFGBrowseFrame:HookScript("OnShow"/"OnHide")` —— 而列表重建会让这个窗口**闪一下 Hide**
+--      （见下面 OnHide 的历史注释），于是每次构建都进我们的 Lua，构建链在 sort 之前就带菌；
+--   2) 往 `LFGBrowseFrame` 上写 `jcOriginalUpdate` / `jcFilterBtn` / `jcWhisperAtBottom` 等字段。
+-- 1.3.0 / 1.3.1 / 1.3.2 三条修法都只在「怎么调用暴雪函数」上打转，从没动这两样，所以同一玩家
+-- 三次都炸。1.3.3 的结论：**这两样全部撤掉**，让暴雪的构建里一行 jcLFG 代码都不出现。
+--
+-- 剩下的只有「回答哪些 id 通过筛选」这一步，靠临时换 `GetFilteredSearchResults` 实现；
+-- 换它本身就是写暴雪接口，所以在机密值环境下必须完全不换 —— 判据见下面 secretProbe。
+-- 判不准（登录后还没结果、列表空）一律按受限处理：宁可不筛选，也不写。
 local secretAt, secretState, secretSaid = -10, "unknown", false
 
 -- "clean" 可以碰 / "restricted" 看到机密值或读不出 / "unknown" 没结果可探（按不许碰处理）
@@ -70,6 +82,21 @@ local function idsOfResults()
     return nil
 end
 
+-- 一行结果里任何一处机密值都算受限。返回 受限=true / 干净=false / 判不准=nil（数据不齐）。
+-- 只看 hasSelf 一个字段不够稳：字段缺失时 issecretvalue(nil) 是 false，会误判成干净。
+local PROBE_FIELDS = { "hasSelf", "numMembers", "comment", "leaderName", "age", "playstyle" }
+local function rowLooksSecret(id)
+    local got, info = pcall(C_LFGList.GetSearchResultInfo, id)
+    if not got then return true end            -- 读不出：按受限
+    if type(info) ~= "table" then return nil end
+    if info.hasSelf == nil then return nil end -- 字段不齐：判不准，不赌
+    for i = 1, #PROBE_FIELDS do
+        local v = info[PROBE_FIELDS[i]]
+        if v ~= nil and issecretvalue(v) == true then return true end
+    end
+    return false
+end
+
 -- force = 跳过 1 秒缓存。写槽位是不可逆动作，代价可以接受。
 local function secretProbe(force)
     if type(issecretvalue) ~= "function" then return "clean" end
@@ -82,12 +109,16 @@ local function secretProbe(force)
         local ids = idsOfResults()
         if ids == false then state = "clean" return end   -- 没有探测手段：不受机密值约束
         if type(ids) ~= "table" or #ids == 0 then return end
-        local id = ids[1]
-        if issecretvalue(id) then state = "restricted" return end
-        local got, info = pcall(C_LFGList.GetSearchResultInfo, id)
-        if not got then state = "restricted" return end
-        if type(info) ~= "table" then return end
-        state = (issecretvalue(info.hasSelf) == true) and "restricted" or "clean"
+        -- 取首尾两条都看：一条不足以代表整个账号的状态
+        if issecretvalue(ids[1]) then state = "restricted" return end
+        local first = rowLooksSecret(ids[1])
+        if first == nil then return end
+        if first then state = "restricted" return end
+        if #ids > 1 then
+            if issecretvalue(ids[#ids]) then state = "restricted" return end
+            if rowLooksSecret(ids[#ids]) == true then state = "restricted" return end
+        end
+        state = "clean"
     end)
     -- 探测本身炸了（接口换名、受限到读不出）：按受限处理，不赌
     if not ok then state = "restricted" end
@@ -428,10 +459,10 @@ local function chip(f, spec)
 end
 
 local function filterButton(f)
-    local b = f.jcFilterBtn
+    local b = st(f).filterBtn
     if not b then
         b = CreateFrame("Button", nil, f)
-        f.jcFilterBtn = b
+        st(f).filterBtn = b
     end
     local t = framed(b, { 40, 14 })
     -- Above the list's own header row: the fold toggle sits at the top of the scroll box,
@@ -1003,7 +1034,7 @@ function H.Apply()
         return
     end
     -- 槽位是原生（或上一轮让路交还的）才重新包装；已经是本代闭包就什么都不做。
-    if f.UpdateResultList ~= f.jcWrappedFn then
+    if f.UpdateResultList ~= st(f).wrapped then
         H.WrapBuild(f)
         H.Rebuild()
     end
@@ -1034,8 +1065,8 @@ function H.Rebuild()
     -- 受限环境：原生构建同样不能在插件调用链里跑，这次重建跳过，等玩家自己刷新。
     -- 只在确实包装过时把原生还回去；本来就原生就别碰槽位。
     if mustYield(true) then
-        if f.jcOriginalUpdate then f.UpdateResultList = f.jcOriginalUpdate end
-        f.jcWrappedFn = nil
+        if st(f).original then f.UpdateResultList = st(f).original end
+        st(f).wrapped = nil
         return
     end
     pcall(f.UpdateResultList, f)
@@ -1050,9 +1081,7 @@ end
 -- While the frame builds its list it asks the game for the results; answering with the
 -- ones that pass is the only filtering that leaves the scroll box untouched, because the
 -- game never binds a row for a listing that is not in the list.
--- 插进暴雪构建路径里的观察点，全部只在「确认干净」之后才挂 —— 受限账号里插件代码
--- 一次都不进暴雪的构建（连 post-hook 都不挂），这是 1.3.3 收紧的地方。
--- 判据见 secretProbe 上面那段：写槽位、挂 hook、往行里写文字，都算「进去了」。
+-- 构建路径里的观察点只有这一个，而且只在确认干净之后才挂（受限账号里连 post-hook 都不挂）。
 local infoHooked = false
 local function ensureHooks(f)
     if not infoHooked and type(C_LFGList) == "table" and type(C_LFGList.GetSearchResultInfo) == "function" then
@@ -1062,47 +1091,55 @@ local function ensureHooks(f)
             H.Schedule()
         end)
     end
-    -- 窗口收了，挂在它旁边的两块自绘面板也一起收，别留在屏幕上。
-    -- 注意：列表重建（UpdateResultList）会让这个窗口闪一下 Hide，此时不能把面板收掉，
-    -- 否则多选面板点一次就没了。等一帧再看它是不是真的还藏着。
-    if f and f.HookScript and f.jcHookedGen ~= P.GEN then
-        f.jcHookedGen = P.GEN
-        f:HookScript("OnShow", function() H.Schedule() end)
-        f:HookScript("OnHide", function()
-            if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
-                C_Timer.After(0, function()
-                    if f:IsShown() then return end
-                    if P.Bar and P.Bar.CloseMenu then P.Bar.CloseMenu() end
-                    if P.FilterMenu and P.FilterMenu.Hide then P.FilterMenu.Hide() end
-                end)
-                return
-            end
-            if P.Bar and P.Bar.CloseMenu then P.Bar.CloseMenu() end
-            if P.FilterMenu and P.FilterMenu.Hide then P.FilterMenu.Hide() end
-        end)
-    end
+end
+
+-- 面板开合：**不再往暴雪帧挂 OnShow/OnHide** —— 那正是报错的成因（见文件头根因①）。
+-- 改成插件自己的 0.5 秒观察：只读 IsShown()，不往暴雪帧写任何东西，也不可能进构建。
+-- 顺带把原来那句「重建会闪一下 Hide，别在这时收面板」的顾虑一并消掉：
+-- 这里看的是「真的关上了」，闪一下不会被当成关闭（下一拍又开了）。
+local watched = setmetatable({}, { __mode = "k" })
+local function watchFrame(f)
+    if watched[f] then return end
+    watched[f] = true
+    if type(C_Timer) ~= "table" or type(C_Timer.NewTicker) ~= "function" then return end
+    local was = f:IsShown()
+    C_Timer.NewTicker(0.5, function()
+        if not f.IsShown then return end
+        local now = f:IsShown()
+        if now == was then return end
+        was = now
+        if now then
+            H.Schedule()
+            return
+        end
+        if P.Bar and P.Bar.CloseMenu then P.Bar.CloseMenu() end
+        if P.FilterMenu and P.FilterMenu.Hide then P.FilterMenu.Hide() end
+        if P.Block and type(P.Block.panel) == "table" and P.Block.panel:IsShown() then P.Block.panel:Hide() end
+        local w = P.WhisperUI and P.WhisperUI.panel
+        if w and w:IsShown() then w:Hide() end
+    end)
 end
 
 function H.WrapBuild(f)
-    local original = f.jcOriginalUpdate or f.UpdateResultList
+    local original = st(f).original or f.UpdateResultList
     if type(original) ~= "function" then return end
     -- 受限（或判不准）：连包装都不做，frame 上一个字段都不写（写即 taint，之后暴雪自己读它也算带菌）。
     -- 若上一轮热载在槽位上留的是我们的旧闭包，顺手把原生还回去，别让旧代码继续被调。
     if mustYield(true) then
-        if type(f.jcOriginalUpdate) == "function" and f.UpdateResultList ~= f.jcOriginalUpdate then
-            f.UpdateResultList = f.jcOriginalUpdate
+        if type(st(f).original) == "function" and f.UpdateResultList ~= st(f).original then
+            f.UpdateResultList = st(f).original
         end
-        f.jcWrappedFn = nil
+        st(f).wrapped = nil
         return
     end
-    f.jcOriginalUpdate = original
+    st(f).original = original
     local wrapped = function(self, ...)
         -- 受限环境：暴雪原函数不能从插件调用链里发出（见 secretProbe 的注释）。
         -- 这里只交还、一次都不调：securecallmethod 的屏障挡不住机密值比较（12-05 玩家反馈），
         -- 硬调必炸。本次列表保持原样，之后暴雪自己刷新时走的是原生槽位，路径干净。
         if mustYield(true) then
             f.UpdateResultList = original
-            f.jcWrappedFn = nil
+            st(f).wrapped = nil
             return
         end
         if applying or (P.Filter.ActiveCount() == 0 and P.Block.Count() == 0) then return original(self, ...) end
@@ -1166,14 +1203,14 @@ function H.WrapBuild(f)
         local ok, err = pcall(original, self, ...)
         api.GetFilteredSearchResults = real
         applying = false
-        self.jcDropped = dropped
+        st(self).dropped = dropped
         if not ok then
             -- 兜底：探测也可能漏判。只要错误是机密值/taint 这一类，就当场让路、本轮不再重抛 ——
             -- 把错误窗口甩给玩家比少刷一次列表更糟。其他错误照旧抛，不能被这条盖住。
             if type(err) == "string"
                 and (string.find(err, "secret", 1, true) or string.find(err, "tainted", 1, true)) then
                 f.UpdateResultList = original
-                f.jcWrappedFn = nil
+                st(f).wrapped = nil
                 return
             end
             error(err, 0)
@@ -1181,7 +1218,7 @@ function H.WrapBuild(f)
         H.Schedule()
     end
     f.UpdateResultList = wrapped
-    f.jcWrappedFn = wrapped
+    st(f).wrapped = wrapped
     ensureHooks(f)
 end
 
@@ -1199,10 +1236,12 @@ function H.Install()
 
     if firstInstall then
     H.WrapBuild(f)
+    -- 面板开合改由插件自己的 ticker 观察（不往暴雪帧挂脚本，见 watchFrame 的注释）。
+    -- 这一句与机密值无关，任何账号都要跑。
+    watchFrame(f)
 
-    -- 1.3.3：GetSearchResultInfo 的 post-hook 和 OnShow/OnHide 都挪进 H.WrapBuild →
-    -- ensureHooks，只在「确认干净」之后挂。受限账号里插件代码不进暴雪构建。
-    -- （原来那两个 HookScript 会在列表重建闪 Hide 时执行 —— 那也是构建内部。）
+    -- 1.3.3：GetSearchResultInfo 的 post-hook 在 H.WrapBuild → ensureHooks 里，
+    -- 只在「确认干净」之后挂；OnShow/OnHide 已经整个撤掉，换成 watchFrame。
 
     -- anything left hidden by an older build goes back
     -- 受限（或判不准）时连这一下都不做：Show() 也是往暴雪的行里写，让路就让干净。
@@ -1222,10 +1261,10 @@ function H.Install()
     -- 皮肤结构或脚本变了必须重建，否则外观停在上一版。
     local anchor = _G.LFGBrowseFrameSendMessageButton
     if type(anchor) == "table" then
-        local nb = f.jcWhisperAtBottom
+        local nb = st(f).bottom
         if not nb then
             nb = CreateFrame("Button", nil, f)
-            f.jcWhisperAtBottom = nb
+            st(f).bottom = nb
         end
         nb:SetSize(anchor:GetSize())
         -- 原生「发送信息」是三段式皮肤（左/中/右各切同一张贴图的不同区域，
@@ -1430,7 +1469,7 @@ function H.ProbeInfo()
         secret = secretProbe(true),
         results = (type(ids) == "table") and #ids or -1,
         canSecret = type(issecretvalue) == "function",
-        wrapped = (f ~= nil) and (f.UpdateResultList == f.jcWrappedFn) or false,
+        wrapped = (f ~= nil) and (f.UpdateResultList == st(f).wrapped) or false,
         hooked = infoHooked,
         said = secretSaid,
     }
