@@ -87,7 +87,9 @@ end
 local PROBE_FIELDS = { "hasSelf", "numMembers", "comment", "leaderName", "age", "playstyle" }
 local function rowLooksSecret(id)
     local got, info = pcall(C_LFGList.GetSearchResultInfo, id)
-    if not got then return true end            -- 读不出：按受限
+    -- 读不出**不等于受限**：队伍条目每分钟都在增删，拿到的 id 可能已经失效。
+    -- 把它当受限会让「判不准」变成「不建列表」，玩家看到的就是一直刷新中（12-06 下午的反馈）。
+    if not got then return nil end
     if type(info) ~= "table" then return nil end
     if info.hasSelf == nil then return nil end -- 字段不齐：判不准，不赌
     for i = 1, #PROBE_FIELDS do
@@ -120,8 +122,9 @@ local function secretProbe(force)
         end
         state = "clean"
     end)
-    -- 探测本身炸了（接口换名、受限到读不出）：按受限处理，不赌
-    if not ok then state = "restricted" end
+    -- 探测本身炸了也不当受限：那是「不知道」，交给构建那一步决定（那里会真的建列表，
+    -- 万一是机密值，错误会被兜住并在这里锁成 restricted）。
+    if not ok then state = "unknown" end
 
     secretState = state
     if state == "restricted" and not secretSaid then
@@ -1068,9 +1071,8 @@ end
 function H.Rebuild()
     local f = browse()
     if not f or applying or type(f.UpdateResultList) ~= "function" then return end
-    -- 受限环境（或兼容模式）：原生构建同样不能在插件调用链里跑，这次重建跳过，等玩家自己刷新。
-    -- 只在确实包装过时把原生还回去；本来就原生就别碰槽位。
-    if safeMode() or mustYield(true) then
+    -- 受限才跳过重建；判不准照样让原生建（否则列表空白、一直「刷新中」）。
+    if safeMode() or secretProbe(true) == "restricted" then
         if st(f).original then f.UpdateResultList = st(f).original end
         st(f).wrapped = nil
         return
@@ -1148,14 +1150,19 @@ function H.WrapBuild(f)
     end
     st(f).original = original
     local wrapped = function(self, ...)
-        -- 受限环境：暴雪原函数不能从插件调用链里发出（见 secretProbe 的注释）。
-        -- 这里只交还、一次都不调：securecallmethod 的屏障挡不住机密值比较（12-05 玩家反馈），
-        -- 硬调必炸。本次列表保持原样，之后暴雪自己刷新时走的是原生槽位，路径干净。
-        if mustYield(true) then
+        -- 交还的两种情形必须分开处理（2026-12-06 下午的反馈就是混在一起才出的）：
+        --   restricted：看得到机密值 —— 一次都不调（调了必炸，见 secretProbe 注释）；
+        --   unknown   ：只是没探到（列表还没结果 / 读不出）—— **照样让原生把列表建出来**。
+        -- 以前两种都直接 return，等于「不构建」：列表空白、一直「刷新中」，玩家只能 reload。
+        -- 建列表永远比不建好：0~1 条时根本没有比较，机密值也不会被碰。
+        local state = secretProbe(true)
+        if safeMode() or state == "restricted" then
             f.UpdateResultList = original
             st(f).wrapped = nil
+            if safeMode() then return end
             return
         end
+        if state ~= "clean" then return original(self, ...) end
         if applying or (P.Filter.ActiveCount() == 0 and P.Block.Count() == 0) then return original(self, ...) end
 
         local api = C_LFGList
@@ -1223,6 +1230,8 @@ function H.WrapBuild(f)
             -- 把错误窗口甩给玩家比少刷一次列表更糟。其他错误照旧抛，不能被这条盖住。
             if type(err) == "string"
                 and (string.find(err, "secret", 1, true) or string.find(err, "tainted", 1, true)) then
+                -- 锁成受限：下一次探测直接返回 restricted，别每轮都撞一次再吞一次
+                secretState, secretAt = "restricted", (GetTime and GetTime() or 0)
                 f.UpdateResultList = original
                 st(f).wrapped = nil
                 return
