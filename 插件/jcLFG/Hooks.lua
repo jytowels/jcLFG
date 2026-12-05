@@ -38,7 +38,16 @@ local applying = false
 
 -- 关于列表帧的状态一律放这张表，**绝不往暴雪帧上写字段**（原因见上面那段根因）。
 -- 弱键：帧被回收时记录一起走。
-local frameState = setmetatable({}, { __mode = "k" })
+--
+-- ★ 必须挂在 _G 上跨代共享，不能是本文件的 local：热载会把 local 清空，于是
+--   ① `st(f).original` 丢失 → WrapBuild 把**上一代自己的闭包**当成原生再包一层，
+--      旧闭包里可能还认为「受限/判不准」，于是直接 return 不建列表 —— 又变成空白列表；
+--   ② `st(f).bottom` / `filterBtn` 丢失 → 每次热载新建一个无名按钮，旧的不消失，叠着显示。
+local frameState = rawget(_G, "jcLFGStateOf")
+if type(frameState) ~= "table" then
+    frameState = setmetatable({}, { __mode = "k" })
+    _G.jcLFGStateOf = frameState
+end
 local function st(f)
     local t = frameState[f]
     if not t then t = {}; frameState[f] = t end
@@ -1043,7 +1052,8 @@ function H.Apply()
         return
     end
     -- 槽位是原生（或上一轮让路交还的）才重新包装；已经是本代闭包就什么都不做。
-    if f.UpdateResultList ~= st(f).wrapped then
+    -- 带代际判断：热载后槽位里是上一代的闭包，必须重包，否则旧代码会一直跑。
+    if f.UpdateResultList ~= st(f).wrapped or st(f).wrapGen ~= P.GEN then
         H.WrapBuild(f)
         H.Rebuild()
     end
@@ -1111,7 +1121,10 @@ local function watchFrame(f)
     watched[f] = true
     if type(C_Timer) ~= "table" or type(C_Timer.NewTicker) ~= "function" then return end
     local was = f:IsShown()
+    local gen = P.GEN
     C_Timer.NewTicker(0.5, function()
+        -- 热载后上一代的观察者自动退休（否则每热载一次就多一个，还会跑旧代码）
+        if gen ~= _G.jcLFGGen then return end
         if not f.IsShown then return end
         local now = f:IsShown()
         if now == was then return end
@@ -1242,6 +1255,7 @@ function H.WrapBuild(f)
     end
     f.UpdateResultList = wrapped
     st(f).wrapped = wrapped
+    st(f).wrapGen = P.GEN
     ensureHooks(f)
 end
 
