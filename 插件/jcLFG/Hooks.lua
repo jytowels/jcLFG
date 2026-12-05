@@ -34,14 +34,20 @@ local queued = false
 local applying = false
 
 -- 聊天受限（客户端的 ChatMessagingLockdown）期间，C_LFGList.GetSearchResultInfo 的字段是
--- 机密值。这时暴雪自己的 UpdateResultList 一旦被我们的包装放进插件调用链，它内部比较
--- hasSelf 就会被拒 —— 2026-12-03 外部玩家报的 `Blizzard_LFGVanilla_Browse.lua:1362` 就是这条。
--- 检测到这种情况整条让路：把方法交还原生，本次在安全屏障里跑完，之后由暴雪自己调。
+-- 机密值。这时暴雪自己的 UpdateResultList 一旦被我们的包装放进插件调用链，它内部 sort
+-- 比较 hasSelf 就会被拒 —— 2026-12-03 外部玩家报的 `Blizzard_LFGVanilla_Browse.lua:1362` 就是这条。
+--
+-- 2026-12-05 外部玩家再报同一条，栈停在 1.3.1 的「安全屏障」里（Hooks.lua:1008）：
+-- **securecallmethod 挡不住机密值比较**。它只是换了个调用方式，执行仍在 jcLFG 名下，
+-- 暴雪的 sort 照样拒绝。所以受限时唯一可靠的做法是**一次都不调用暴雪构建**：
+-- 只把槽位交还原生就返回，本次列表保持原样；之后每次刷新由暴雪从自己的栈调原生函数。
 local secretAt, secretOn, secretSaid = -10, false, false
-local function secretNow()
+-- force = 跳过 1 秒缓存。列表构建不是高频动作，代价可以接受；只有「每次构建都现场确认」
+-- 才能保证不会在受限状态刚出现的那一秒里漏判、把原生函数又拉进插件调用链。
+local function secretNow(force)
     if type(issecretvalue) ~= "function" then return false end
     local now = GetTime and GetTime() or 0
-    if now - secretAt < 1 then return secretOn end
+    if not force and now - secretAt < 1 then return secretOn end
     secretAt = now
     local ok, res = pcall(function()
         local _, ids = C_LFGList.GetSearchResults()
@@ -57,7 +63,7 @@ local function secretNow()
     secretOn = (ok and res == true) or (not ok)
     if secretOn and not secretSaid then
         secretSaid = true
-        P.Say("账号处于聊天限制状态，筛选与排序暂时交给原生列表")
+        P.Say("账号处于聊天限制状态，筛选与排序已交给原生列表（重新打开面板即可看到列表）")
     end
     return secretOn
 end
@@ -949,10 +955,17 @@ function H.Apply()
     if applying then return end
     local f = browse()
     if not f or not f:IsShown() then return end
-    -- 受限结束后（或受限期间让过路之后）把过滤重新挂回去
-    if f.jcOriginalUpdate and f.UpdateResultList == f.jcOriginalUpdate and not secretNow() then
-        H.WrapBuild(f)
-        H.Rebuild()
+    -- 受限结束后（或受限期间让过路之后）把过滤重新挂回去。
+    -- 两种情况都要接：① 让过路后槽位已是原生；② 一开始就受限、压根没包装过（jcOriginalUpdate 为空）。
+    -- 这一轮用缓存值就够（Apply 会被高频触发），真正的构建入口自己会现场确认。
+    if not secretNow() then
+        if not f.jcOriginalUpdate then
+            H.WrapBuild(f)
+            H.Rebuild()
+        elseif f.UpdateResultList == f.jcOriginalUpdate then
+            H.WrapBuild(f)
+            H.Rebuild()
+        end
     end
     applying = true
     local ok, err = pcall(run, f)
@@ -978,9 +991,10 @@ end
 function H.Rebuild()
     local f = browse()
     if not f or applying or type(f.UpdateResultList) ~= "function" then return end
-    -- 受限环境：原生构建同样不能在插件调用链里跑，这次重建跳过，等玩家自己刷新
-    if secretNow() then
-        f.UpdateResultList = f.jcOriginalUpdate or f.UpdateResultList
+    -- 受限环境：原生构建同样不能在插件调用链里跑，这次重建跳过，等玩家自己刷新。
+    -- 只在确实包装过时把原生还回去；本来就原生就别碰槽位（写一次就多一次 taint）。
+    if secretNow(true) then
+        if f.jcOriginalUpdate then f.UpdateResultList = f.jcOriginalUpdate end
         return
     end
     pcall(f.UpdateResultList, f)
@@ -998,15 +1012,21 @@ end
 function H.WrapBuild(f)
     local original = f.jcOriginalUpdate or f.UpdateResultList
     if type(original) ~= "function" then return end
+    -- 受限环境：连包装都不做，frame 上一个字段都不写（写即 taint，之后暴雪自己读它也算带菌）。
+    -- 若上一轮热载在槽位上留的是我们的旧闭包，顺手把原生还回去，别让旧代码继续被调。
+    if secretNow(true) then
+        if type(f.jcOriginalUpdate) == "function" and f.UpdateResultList ~= f.jcOriginalUpdate then
+            f.UpdateResultList = f.jcOriginalUpdate
+        end
+        return
+    end
     f.jcOriginalUpdate = original
     f.UpdateResultList = function(self, ...)
         -- 受限环境：暴雪原函数不能从插件调用链里发出（见 secretNow 的注释）。
-        -- 交还原生，本次在安全屏障里跑完；之后每次刷新都由暴雪自己调，路径干净。
-        if secretNow() then
+        -- 这里只交还、一次都不调：securecallmethod 的屏障挡不住机密值比较（12-05 玩家反馈），
+        -- 硬调必炸。本次列表保持原样，之后暴雪自己刷新时走的是原生槽位，路径干净。
+        if secretNow(true) then
             f.UpdateResultList = original
-            if type(securecallmethod) == "function" then
-                pcall(securecallmethod, f, "jcOriginalUpdate", self)
-            end
             return
         end
         if applying or (P.Filter.ActiveCount() == 0 and P.Block.Count() == 0) then return original(self, ...) end
@@ -1071,7 +1091,17 @@ function H.WrapBuild(f)
         api.GetFilteredSearchResults = real
         applying = false
         self.jcDropped = dropped
-        if not ok then error(err, 0) end
+        if not ok then
+            -- 兜底：secretNow 也可能漏判（比如受限下 GetSearchResults 恰好返回空表）。
+            -- 只要错误是机密值/taint 这一类，就当场让路、本轮不再重抛 ——
+            -- 把错误窗口甩给玩家比少刷一次列表更糟。其他错误照旧抛，不能被这条盖住。
+            if type(err) == "string"
+                and (string.find(err, "secret", 1, true) or string.find(err, "tainted", 1, true)) then
+                f.UpdateResultList = original
+                return
+            end
+            error(err, 0)
+        end
         H.Schedule()
     end
 end

@@ -2,6 +2,26 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · version 号遵循 `主.次.修`。
 
+## 1.3.2 — 聊天限制账号的列表报错（无限服 / Forever 1.60.1）
+
+2026-12-05
+
+### 修复
+
+- 聊天限制（ChatMessagingLockdown）账号下，寻求组队列表比较 `hasSelf` 时报
+  `Blizzard_LFGVanilla_Browse.lua:1362`（secret boolean，执行链被插件 taint）。
+- 1.3.1 的「交还原生 + `securecallmethod` 安全屏障」实测挡不住机密值比较；这一版改为
+  **受限时一次都不调用暴雪的列表构建**：槽位交还原生后直接返回，之后由暴雪自己刷新，
+  解除限制后自动恢复筛选与排序。
+
+## 1.3.1 — 修复已知报错
+
+2026-12-05
+
+### 修复
+
+- 首次处理聊天限制账号下的 `hasSelf` 机密值比较报错。
+
 ## 1.3.0 — 手柄适配（无限服 / Forever 1.60.1）
 
 2026-12-02
