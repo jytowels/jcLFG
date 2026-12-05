@@ -33,6 +33,35 @@ local ready = false
 local queued = false
 local applying = false
 
+-- 聊天受限（客户端的 ChatMessagingLockdown）期间，C_LFGList.GetSearchResultInfo 的字段是
+-- 机密值。这时暴雪自己的 UpdateResultList 一旦被我们的包装放进插件调用链，它内部比较
+-- hasSelf 就会被拒 —— 2026-12-03 外部玩家报的 `Blizzard_LFGVanilla_Browse.lua:1362` 就是这条。
+-- 检测到这种情况整条让路：把方法交还原生，本次在安全屏障里跑完，之后由暴雪自己调。
+local secretAt, secretOn, secretSaid = -10, false, false
+local function secretNow()
+    if type(issecretvalue) ~= "function" then return false end
+    local now = GetTime and GetTime() or 0
+    if now - secretAt < 1 then return secretOn end
+    secretAt = now
+    local ok, res = pcall(function()
+        local _, ids = C_LFGList.GetSearchResults()
+        if type(ids) ~= "table" then return false end
+        local id = ids[1]
+        if id == nil then return false end
+        -- id 本身是机密值，或队伍信息的字段是机密值：都算受限
+        if issecretvalue(id) then return true end
+        local info = C_LFGList.GetSearchResultInfo(id)
+        return type(info) == "table" and issecretvalue(info.hasSelf) == true
+    end)
+    -- 机密值当参数被拒时 pcall 也会失败；读不到就按受限处理（宁可让路，不把错误抛给玩家）
+    secretOn = (ok and res == true) or (not ok)
+    if secretOn and not secretSaid then
+        secretSaid = true
+        P.Say("账号处于聊天限制状态，筛选与排序暂时交给原生列表")
+    end
+    return secretOn
+end
+
 local function browse()
     local f = _G.LFGBrowseFrame
     if type(f) == "table" then return f end
@@ -920,6 +949,11 @@ function H.Apply()
     if applying then return end
     local f = browse()
     if not f or not f:IsShown() then return end
+    -- 受限结束后（或受限期间让过路之后）把过滤重新挂回去
+    if f.jcOriginalUpdate and f.UpdateResultList == f.jcOriginalUpdate and not secretNow() then
+        H.WrapBuild(f)
+        H.Rebuild()
+    end
     applying = true
     local ok, err = pcall(run, f)
     applying = false
@@ -944,6 +978,11 @@ end
 function H.Rebuild()
     local f = browse()
     if not f or applying or type(f.UpdateResultList) ~= "function" then return end
+    -- 受限环境：原生构建同样不能在插件调用链里跑，这次重建跳过，等玩家自己刷新
+    if secretNow() then
+        f.UpdateResultList = f.jcOriginalUpdate or f.UpdateResultList
+        return
+    end
     pcall(f.UpdateResultList, f)
     H.Schedule()
     if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
@@ -958,8 +997,18 @@ end
 -- game never binds a row for a listing that is not in the list.
 function H.WrapBuild(f)
     local original = f.jcOriginalUpdate or f.UpdateResultList
+    if type(original) ~= "function" then return end
     f.jcOriginalUpdate = original
     f.UpdateResultList = function(self, ...)
+        -- 受限环境：暴雪原函数不能从插件调用链里发出（见 secretNow 的注释）。
+        -- 交还原生，本次在安全屏障里跑完；之后每次刷新都由暴雪自己调，路径干净。
+        if secretNow() then
+            f.UpdateResultList = original
+            if type(securecallmethod) == "function" then
+                pcall(securecallmethod, f, "jcOriginalUpdate", self)
+            end
+            return
+        end
         if applying or (P.Filter.ActiveCount() == 0 and P.Block.Count() == 0) then return original(self, ...) end
 
         local api = C_LFGList
