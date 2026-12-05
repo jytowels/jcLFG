@@ -2,6 +2,30 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · version 号遵循 `主.次.修`。
 
+## 1.3.3 — 同一处 hasSelf 报错，根因定位（无限服 / Forever 1.60.1）
+
+2026-12-06
+
+### 修复
+
+- 1.3.2 之后**同一个玩家**仍报 `Blizzard_LFGVanilla_Browse.lua:1362`，这次的栈**整条是暴雪的**
+  （`Browse.lua:139 → 150 → 180 → SortSearchResults:1459 → sort → 比较器:1362`），一个 jcLFG 帧都没有，
+  却写着 `while execution tainted by 'jcLFG'` —— taint 不在「插件调用暴雪」，而在**槽位里那个函数值**：
+  把 `LFGBrowseFrame.UpdateResultList` / `C_LFGList.GetFilteredSearchResults` 换成插件闭包，
+  再写回原生也是一次赋值、洗不掉，本次会话里暴雪自己读出来的函数一直带菌，
+  它内部 `sort` 比较 secret 的 `hasSelf` 就被拒。
+- 1.3.2 的洞在判据：`GetSearchResults()` 返回空表（刚点开面板、还没结果）时判成「不受限」→ 照写槽位。
+- 这一版把判据反过来：**只有确认干净才允许写**。探测改成三态 `clean / restricted / unknown`，
+  空列表与读不出一律算「不许碰」；包装、重建、行内装饰、`hooksecurefunc`、OnShow/OnHide
+  全部延后到确认干净之后 —— 受限账号里插件代码一次都不进暴雪的构建。
+- 附带：`C_LFGList.GetSearchResults` 两种返回形状都接；`Data.Result` / `Data.Members` 入口统一挡机密 id
+  （行内按钮、一键密语、绑定键、手柄面板共 6 处调用点一起受益）。
+
+### 新增
+
+- `/jclfg 诊断`：打出探测状态、结果条数、槽位是否已包装、观察点是否已挂。
+  玩家下次报错时跑一次，就能确认是「判不准/受限/干净」里的哪一种。
+
 ## 1.3.2 — 聊天限制账号的列表报错（无限服 / Forever 1.60.1）
 
 2026-12-05

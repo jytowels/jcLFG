@@ -121,7 +121,9 @@ function D.Forget()
 end
 
 function D.Result(id)
-    if type(id) ~= "number" then return nil end
+    -- 聊天受限时 resultID 可能是机密值：type() 仍返回 "number"，拿它当表 key 会报错。
+    -- 这个判断放在入口，所有调用点（行内按钮、一键密语、绑定键、手柄面板）一起受益。
+    if type(id) ~= "number" or P.IsSecret(id) then return nil end
     local now = GetTime and GetTime() or 0
     local hit = cache[id]
     if hit and now - hit._at < TTL then return hit end
@@ -207,7 +209,7 @@ local function memberTrim(now)
 end
 
 function D.Members(id)
-    if type(id) ~= "number" then return nil end
+    if type(id) ~= "number" or P.IsSecret(id) then return nil end
     local now = GetTime and GetTime() or 0
     local hit = memberCache[id]
     if hit and now - hit._at < MEMBER_TTL then return hit.list end

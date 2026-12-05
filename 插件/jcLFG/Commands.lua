@@ -34,7 +34,7 @@ local function status()
 end
 
 local function help()
-    P.Say("等级 10-60 ｜ 人数 3-5 ｜ 坦克 ｜ 治疗 ｜ 输出 ｜ 重置")
+    P.Say("等级 10-60 ｜ 人数 3-5 ｜ 坦克 ｜ 治疗 ｜ 输出 ｜ 重置 ｜ 诊断")
     P.Say("屏蔽 名字 ｜ 解除 名字 ｜ 名单 ｜ 清空屏蔽")
     P.Say("列表右上角「坦克 治疗 输出」三个开关随你有没有队伍改变含义；右边「过滤」点开是其余条件。")
 end
@@ -178,6 +178,21 @@ local function handle(msg)
         s[key] = not s[key]
         P.Say((s[key] and "已打开：" or "已关闭：") .. head)
         P.Changed()
+        return
+    end
+
+    if head == "诊断" or head == "diag" then
+        local i = P.Hooks and P.Hooks.ProbeInfo and P.Hooks.ProbeInfo() or nil
+        if type(i) ~= "table" then
+            P.Say("先打开「寻求组队」窗口，再跑 /jclfg 诊断")
+            return
+        end
+        local word = ({ clean = "干净（过滤生效）", restricted = "受限（已让路给原生）",
+            unknown = "判不准（还没搜索结果，按让路处理）" })[i.secret] or i.secret
+        P.Say("v" .. tostring(i.version) .. " ｜ 探测：" .. word)
+        P.Say("结果 " .. i.results .. " 条 ｜ 机密值接口：" .. (i.canSecret and "有" or "无")
+            .. " ｜ 槽位已包装：" .. (i.wrapped and "是" or "否")
+            .. " ｜ 观察点已挂：" .. (i.hooked and "是" or "否"))
         return
     end
 
