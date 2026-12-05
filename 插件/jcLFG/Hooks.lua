@@ -909,12 +909,15 @@ local function run(f)
     for i = 1, #rows do
         local row = rows[i]
         local id = row.resultID
-        if type(id) == "number" and row.HookScript and not row.jcHover then
+        -- 聊天受限时 resultID 也可能是机密值：type() 仍返回 "number"，后面拿它当表 key 会报错。
+        -- 这种行一律不碰（本来就让路给原生），别在皮肤这一层再炸一次。
+        local usable = type(id) == "number" and not issecretvalue(id)
+        if usable and row.HookScript and not row.jcHover then
             -- one hook per row object; rows outlive a reload, so the flag does too
             row.jcHover = true
             row:HookScript("OnEnter", function(self) H.NoteHover(self) end)
         end
-        if type(id) == "number" then
+        if usable then
             if not row:IsShown() then row:Show() end
             local r = P.Data.Result(id)
             local note = noteBox(row)
