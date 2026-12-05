@@ -134,6 +134,13 @@ end
 -- 「这一轮不许碰暴雪」= 没拿到 clean
 local function mustYield(force) return secretProbe(force) ~= "clean" end
 
+-- 兼容模式（/jclfg 兼容）：玩家自己关掉筛选，插件从此不写暴雪槽位、不装饰行。
+-- 这一版的三次修法都靠「判据」，而判据在本机复现不了；给玩家一个不用配合调试的退路。
+local function safeMode()
+    local ok, db = pcall(P.Settings)
+    return ok and type(db) == "table" and db.safeMode == true
+end
+
 local function browse()
     local f = _G.LFGBrowseFrame
     if type(f) == "table" then return f end
@@ -1027,9 +1034,8 @@ function H.Apply()
     -- 上次判不准（还没结果）：这次现场再看一眼 —— 玩家搜过一次之后 UI 要立刻出现，
     -- 不能等下一个 LFG 事件（那时可能一个事件都不来了）。
     if secretState == "unknown" then mustYield(true) end
-    -- 判不准就当受限：包装、重建、行内装饰三样一样都不做。
-    -- 行内装饰也会往暴雪的行里写文字，受限时同样一律不碰 —— 这一步是 1.3.3 加的。
-    if mustYield() then
+    -- 判不准（或玩家开了兼容模式）就当受限：包装、重建、行内装饰三样一样都不做。
+    if safeMode() or mustYield() then
         if P.Bar and P.Bar.Refresh then P.Bar.Refresh() end
         return
     end
@@ -1062,9 +1068,9 @@ end
 function H.Rebuild()
     local f = browse()
     if not f or applying or type(f.UpdateResultList) ~= "function" then return end
-    -- 受限环境：原生构建同样不能在插件调用链里跑，这次重建跳过，等玩家自己刷新。
+    -- 受限环境（或兼容模式）：原生构建同样不能在插件调用链里跑，这次重建跳过，等玩家自己刷新。
     -- 只在确实包装过时把原生还回去；本来就原生就别碰槽位。
-    if mustYield(true) then
+    if safeMode() or mustYield(true) then
         if st(f).original then f.UpdateResultList = st(f).original end
         st(f).wrapped = nil
         return
@@ -1123,6 +1129,14 @@ end
 function H.WrapBuild(f)
     local original = st(f).original or f.UpdateResultList
     if type(original) ~= "function" then return end
+    -- 兼容模式：一律不碰暴雪槽位（玩家自己在 /jclfg 兼容 里开的）
+    if safeMode() then
+        if type(st(f).original) == "function" and f.UpdateResultList ~= st(f).original then
+            f.UpdateResultList = st(f).original
+        end
+        st(f).wrapped = nil
+        return
+    end
     -- 受限（或判不准）：连包装都不做，frame 上一个字段都不写（写即 taint，之后暴雪自己读它也算带菌）。
     -- 若上一轮热载在槽位上留的是我们的旧闭包，顺手把原生还回去，别让旧代码继续被调。
     if mustYield(true) then
@@ -1471,6 +1485,7 @@ function H.ProbeInfo()
         canSecret = type(issecretvalue) == "function",
         wrapped = (f ~= nil) and (f.UpdateResultList == st(f).wrapped) or false,
         hooked = infoHooked,
+        safe = safeMode(),
         said = secretSaid,
     }
 end

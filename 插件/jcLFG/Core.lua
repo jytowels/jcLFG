@@ -47,6 +47,8 @@ function P.Settings()
     end
     if type(db.filter) ~= "table" then db.filter = {} end
     if type(db.whisperMsg) ~= "string" then db.whisperMsg = "" end
+    -- 兼容模式：true 时插件不碰暴雪列表（筛选与行内装饰全关），出问题时玩家自己开
+    if type(db.safeMode) ~= "boolean" then db.safeMode = false end
     return db
 end
 

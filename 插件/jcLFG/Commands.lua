@@ -34,7 +34,7 @@ local function status()
 end
 
 local function help()
-    P.Say("等级 10-60 ｜ 人数 3-5 ｜ 坦克 ｜ 治疗 ｜ 输出 ｜ 重置 ｜ 诊断")
+    P.Say("等级 10-60 ｜ 人数 3-5 ｜ 坦克 ｜ 治疗 ｜ 输出 ｜ 重置 ｜ 诊断 ｜ 兼容")
     P.Say("屏蔽 名字 ｜ 解除 名字 ｜ 名单 ｜ 清空屏蔽")
     P.Say("列表右上角「坦克 治疗 输出」三个开关随你有没有队伍改变含义；右边「过滤」点开是其余条件。")
 end
@@ -181,6 +181,19 @@ local function handle(msg)
         return
     end
 
+    if head == "兼容" or head == "safe" then
+        local db = P.Settings()
+        db.safeMode = not db.safeMode
+        if P.Bar and P.Bar.Refresh then P.Bar.Refresh() end
+        if db.safeMode then
+            P.Say("兼容模式已开：不再改写暴雪列表，筛选与行内装饰全部关闭（只保留按钮和面板）")
+            P.Say("要恢复：/jclfg 兼容，或 /reload 后再说")
+        else
+            P.Say("兼容模式已关：筛选恢复（重新打开一次面板生效）")
+        end
+        return
+    end
+
     if head == "诊断" or head == "diag" then
         local i = P.Hooks and P.Hooks.ProbeInfo and P.Hooks.ProbeInfo() or nil
         if type(i) ~= "table" then
@@ -192,7 +205,8 @@ local function handle(msg)
         P.Say("v" .. tostring(i.version) .. " ｜ 探测：" .. word)
         P.Say("结果 " .. i.results .. " 条 ｜ 机密值接口：" .. (i.canSecret and "有" or "无")
             .. " ｜ 槽位已包装：" .. (i.wrapped and "是" or "否")
-            .. " ｜ 观察点已挂：" .. (i.hooked and "是" or "否"))
+            .. " ｜ 观察点已挂：" .. (i.hooked and "是" or "否")
+            .. " ｜ 兼容模式：" .. (i.safe and "开" or "关"))
         return
     end
 
