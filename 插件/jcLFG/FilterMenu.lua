@@ -170,6 +170,7 @@ end
 function M.ClearFocus()
     local p = M.panel
     if not p then return end
+    if p.search then p.search:ClearFocus() end
     for _, f in ipairs(ORDER) do
         local pair = p.boxes[f.key]
         if pair then

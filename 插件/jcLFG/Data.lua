@@ -243,11 +243,15 @@ function D.Age(seconds)
     return math.floor(seconds / 3600) .. "小时前"
 end
 
--- Am I in a group? The three role switches mean one thing alone and another in a party:
--- alone, a listing is worth showing when it still needs that role; in a party, the player
--- is the one looking for someone, so the role is what a solo listing can offer.
+-- Am I in a group? Alone, a listing is worth showing when it still needs that role;
+-- in a party, the player has the gap and is looking for solo applicants.
 function D.InGroup()
     return type(IsInGroup) == "function" and IsInGroup() == true
+end
+
+-- 是否已在寻求组队列出自己：单人列出时，职责筛选同时匹配缺该职责的队伍与能当该职责的单人玩家
+function D.IsListed()
+    return P.Plain(D.Ask("HasActiveEntryInfo")) == true
 end
 
 -- 满编编制表。

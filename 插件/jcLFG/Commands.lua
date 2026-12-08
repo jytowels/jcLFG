@@ -25,12 +25,14 @@ local function status()
         parts[#parts + 1] = "人数 " .. tostring(s.sizeMin or 1) .. "-" .. tostring(s.sizeMax or 40)
     end
     local inGroup = P.Data.InGroup()
-    local tail = inGroup and "能当" or "需要"
+    local listed = (not inGroup) and P.Data.IsListed()
+    local tail = inGroup and "能当" or (listed and "需要/能当" or "需要")
     if s.wantTank then parts[#parts + 1] = tail .. "坦克" end
     if s.wantHealer then parts[#parts + 1] = tail .. "治疗" end
     if s.wantDps then parts[#parts + 1] = tail .. "输出" end
     local text = #parts > 0 and table.concat(parts, " · ") or "没有过滤条件"
-    P.Say((inGroup and "当前有队伍，找队友" or "当前没队伍，找工作") .. "　过滤：" .. text)
+    local stateText = inGroup and "当前有队伍，找队友" or (listed and "当前已列出自己，同时显示队伍和玩家" or "当前没队伍，找工作")
+    P.Say(stateText .. "　过滤：" .. text)
 end
 
 local function help()

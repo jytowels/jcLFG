@@ -73,30 +73,42 @@ end
 
 -- The three role switches, read against the player's own situation.
 --
--- Alone: a listing is worth showing when the group still needs that role - the player is
--- applying, so the thing to look for is a gap in the group.
--- In a party: the player has the gap and is looking for people, so the switch asks what a
--- lone applicant can do, and groups are not what is being shown.
-local function rolePass(r, s, inGroup)
-    local wantTank, wantHealer, wantDps = s.wantTank, s.wantHealer, s.wantDps
-    if not (wantTank or wantHealer or wantDps) then return true end
+-- Alone (unlisted): only show groups that still need that role.
+-- In a party: only show solo applicants who can play that role.
+-- Alone & listed: show both groups that need that role and solo players who can play it.
+local function soloMatch(r, wantTank, wantHealer, wantDps)
+    local roles = type(r.lead) == "table" and r.lead.roles or nil
+    if type(roles) ~= "table" then return false end
+    if wantTank and roles.tank then return true end
+    if wantHealer and roles.healer then return true end
+    if wantDps and roles.dps then return true end
+    return false
+end
 
-    if inGroup then
-        if not r.solo then return false end
-        local roles = type(r.lead) == "table" and r.lead.roles or nil
-        if type(roles) ~= "table" then return false end
-        if wantTank and roles.tank then return true end
-        if wantHealer and roles.healer then return true end
-        if wantDps and roles.dps then return true end
-        return false
-    end
-
-    if r.solo then return false end
+local function groupMatch(r, wantTank, wantHealer, wantDps)
     local _, open = P.Data.Slots(r)
     if wantTank and (open.TANK or 0) > 0 then return true end
     if wantHealer and (open.HEALER or 0) > 0 then return true end
     if wantDps and (open.DAMAGER or 0) > 0 then return true end
     return false
+end
+
+local function rolePass(r, s, inGroup, listed)
+    local wantTank, wantHealer, wantDps = s.wantTank, s.wantHealer, s.wantDps
+    if not (wantTank or wantHealer or wantDps) then return true end
+
+    if inGroup then
+        if not r.solo then return false end
+        return soloMatch(r, wantTank, wantHealer, wantDps)
+    end
+
+    if listed then
+        if r.solo then return soloMatch(r, wantTank, wantHealer, wantDps) end
+        return groupMatch(r, wantTank, wantHealer, wantDps)
+    end
+
+    if r.solo then return false end
+    return groupMatch(r, wantTank, wantHealer, wantDps)
 end
 
 -- true when the listing is to be dropped.
@@ -105,7 +117,7 @@ function F.Verdict(r)
     local lead = type(r.lead) == "table" and r.lead or {}
 
     local s = F.Settings()
-    if not rolePass(r, s, P.Data.InGroup()) then return "mismatch" end
+    if not rolePass(r, s, P.Data.InGroup(), P.Data.IsListed()) then return "mismatch" end
 
     -- 新手玩家 / 有备注：只判「有没有」，绝不读备注内容
     -- （这个客户端的 comment 是 |Kt951|k 这类占位符，读不到文字，只能判非空）
@@ -193,6 +205,7 @@ function F.Reset()
     P.Changed()
     if P.Bar and P.Bar.Refresh then P.Bar.Refresh() end
     -- 面板开着的时候，框里的数字和多选面板的勾要跟着回到空
+    if P.FilterMenu and P.FilterMenu.ClearFocus then P.FilterMenu.ClearFocus() end
     if P.FilterMenu and P.FilterMenu.Paint then P.FilterMenu.Paint() end
     if P.Bar and P.Bar.MenuRefresh then P.Bar.MenuRefresh() end
 end

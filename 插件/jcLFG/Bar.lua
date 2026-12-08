@@ -489,7 +489,7 @@ local function refreshLabels()
     end
     b = buttons.clear
     if b then
-        b.jcText:SetText(short and "清空" or "清空过滤")
+        b.jcText:SetText(short and "清空" or "全部清空")
         setActive(b, false)
     end
     for _, spec in ipairs({ { "wantTank", "坦克" }, { "wantHealer", "治疗" }, { "wantDps", "输出" } }) do
@@ -536,8 +536,8 @@ end
 
 -- 等宽网格（审美定稿 W87）：所有按钮 80×18、列间距 4、整组贴右，右边缘固定在 x=452。
 -- 于是四列的右边缘必然落在 200 / 284 / 368 / 452，两排形成四条笔直纵列：
---   上排  空位 120-200 ｜ 包含职业 204-284 ｜ 排除职业 288-368 ｜ 排序 372-452
---   下排  坦克 120-200 ｜ 治疗     204-284 ｜ 输出     288-368 ｜ 过滤 372-452
+--   上排  全部清空 120-200 ｜ 包含职业 204-284 ｜ 排除职业 288-368 ｜ 排序 372-452
+--   下排  坦克     120-200 ｜ 治疗     204-284 ｜ 输出     288-368 ｜ 过滤 372-452
 -- 左边空出来的 97px 什么都不放。按钮宽度固定，文字变了也不会挤动别人。
 -- 文字可用宽度 = 80 - 2×4 = 72，所有状态都要满足（见 refreshLabels 的短文案）。
 local BW = 80
@@ -548,14 +548,16 @@ local ROW1 = {
     { key = "sort", width = BW, name = "排序", tip = { "排序", "默认保持原生顺序；其余按等级/人数/发布时间重排。" } },
     -- 第 3 列 288-368
     { key = "excludeClasses", width = BW, name = "排除职业", tip = { "排除职业", "队里有这些职业就不显示。可多选，面板不关。" } },
-    -- 第 2 列 204-284；第 1 列（120-200）空着，什么都不放
+    -- 第 2 列 204-284
     { key = "classes", width = BW, name = "包含职业", tip = { "包含职业", "队里要凑齐这些职业才显示。可多选，面板不关。" } },
+    -- 第 1 列 120-200（坦克按钮正上方）
+    { key = "clear", width = BW, name = "全部清空", tip = { "全部清空", "清空全部过滤条件（职责、职业、排序、等级、人数、搜索等）；屏蔽名单不动。" } },
 }
 local ROW2 = {
     { key = "filter", width = BW, name = "过滤", tip = { "过滤", "等级、人数、新手、有备注、搜索、排序、屏蔽名单都在这里。" } },
-    { key = "wantDps", width = BW, name = "输出", tip = { "输出", "只看还缺输出的队伍；有队伍时只看能打输出的人。" } },
-    { key = "wantHealer", width = BW, name = "治疗", tip = { "治疗", "只看还缺治疗的队伍；有队伍时只看能当治疗的人。" } },
-    { key = "wantTank", width = BW, name = "坦克", tip = { "坦克", "只看还缺坦克的队伍；有队伍时只看能当坦克的人。" } },
+    { key = "wantDps", width = BW, name = "输出", tip = { "输出", "只看还缺输出的队伍；有队伍时只看能打输出的人；单人列出自己时两者都显示。" } },
+    { key = "wantHealer", width = BW, name = "治疗", tip = { "治疗", "只看还缺治疗的队伍；有队伍时只看能当治疗的人；单人列出自己时两者都显示。" } },
+    { key = "wantTank", width = BW, name = "坦克", tip = { "坦克", "只看还缺坦克的队伍；有队伍时只看能当坦克的人；单人列出自己时两者都显示。" } },
 }
 -- 一行放不下两行时退回单行（短文案）
 local ROW2_SHORT = {
@@ -566,6 +568,7 @@ local ROW2_SHORT = {
     { key = "wantHealer", width = 40, name = "治疗" },
     { key = "wantDps", width = 40, name = "输出" },
     { key = "filter", width = 52, name = "过滤" },
+    { key = "clear", width = 40, name = "清空" },
 }
 
 local function onClick(b, spec)

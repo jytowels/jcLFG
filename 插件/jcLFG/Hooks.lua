@@ -14,7 +14,7 @@ local H = {}
 P.Hooks = H
 
 -- 与 jcLFG.toc 的 ## Version 手动保持一致；/jclfg 诊断 会打出来，方便玩家报错时对版本。
-local VERSION = "1.3.3"
+local VERSION = "1.3.4"
 
 local FONT = "GameFontNormalSmall"
 local WHITE = "Interface\\Buttons\\WHITE8X8"
@@ -467,6 +467,8 @@ local function chip(f, spec)
         GameTooltip:AddLine(spec.tip, 1, 1, 1, true)
         if P.Data.InGroup() then
             GameTooltip:AddLine("你现在有队伍：只看单人玩家。", 0.7, 0.7, 0.7)
+        elseif P.Data.IsListed() then
+            GameTooltip:AddLine("你已列出自己：同时显示队伍和玩家。", 0.7, 0.7, 0.7)
         else
             GameTooltip:AddLine("你现在没队伍：只看队伍。", 0.7, 0.7, 0.7)
         end
@@ -1475,11 +1477,23 @@ function H.Install()
         nb:Show()
     end
 
+    local function onListingOrGroupChange()
+        local frame = browse()
+        if not frame or not frame:IsShown() or safeMode() then return end
+        local s = P.Filter and P.Filter.Settings and P.Filter.Settings()
+        if s and (s.wantTank or s.wantHealer or s.wantDps) then
+            H.Rebuild()
+        end
+    end
+
     for _, event in ipairs({ "LFG_LIST_SEARCH_RESULTS_RECEIVED", "LFG_LIST_SEARCH_RESULT_UPDATED",
         "LFG_LIST_ACTIVE_ENTRY_UPDATE", "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD" }) do
         P.On(event, function()
             P.Data.Forget()
             H.Schedule()
+            if event == "LFG_LIST_ACTIVE_ENTRY_UPDATE" or event == "GROUP_ROSTER_UPDATE" then
+                onListingOrGroupChange()
+            end
         end)
     end
     return true
