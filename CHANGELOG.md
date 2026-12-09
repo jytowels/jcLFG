@@ -2,6 +2,17 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · version 号遵循 `主.次.修`。
 
+## 1.3.5 — 兼容 UI 美化/换肤插件下的「一键密语」按钮（无限服 / Forever 1.60.1）
+
+2026-12-09
+
+### 修复
+
+- 修复安装 ElvUI / NDui / Aurora 等 UI 美化插件后，`Hooks.lua:1387` 调用 `SetHighlightTexture` 传入 `nil` 报错并打断 `H.Install()` 的问题。
+- 左下「一键密语」按钮改为动态检测原生「发送信息」三段贴图：原生皮完整时照搬，被换肤插件剥皮或隐藏时自动切换为自绘底框，高亮纹理支持原生贴图 → Atlas → 轻量纯色三级回退。
+- 按钮文字字体改为继承当前客户端字体（`GetFont()`），不再硬编码 `ARKai_T.ttf`。
+- 核心事件监听注册前置并移入 `firstInstall`，同时为皮肤初始化加 `pcall` 隔离，避免任何外观差异影响筛选与列表刷新。
+
 ## 1.3.4 — 单人列出自己时同时显示队伍和玩家 + 全部清空过滤按钮（无限服 / Forever 1.60.1）
 
 2026-12-09

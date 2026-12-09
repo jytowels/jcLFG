@@ -14,7 +14,7 @@ local H = {}
 P.Hooks = H
 
 -- 与 jcLFG.toc 的 ## Version 手动保持一致；/jclfg 诊断 会打出来，方便玩家报错时对版本。
-local VERSION = "1.3.4"
+local VERSION = "1.3.5"
 
 local FONT = "GameFontNormalSmall"
 local WHITE = "Interface\\Buttons\\WHITE8X8"
@@ -1292,190 +1292,6 @@ function H.Install()
     -- the top bar: three switches, then the filter button
     -- the top bar: two rows in the native gap above the list (P.Bar decides; falls back to one row)
     if P.Bar and P.Bar.Build then P.Bar.Build(f) end
-    end -- firstInstall
-
-    -- 左下「发送信息」旁边的「一键密语」：功能同行内密语按钮（左键弹确认）
-    -- 外观完全照搬原生「发送信息」：同样的三段纹理、高亮、字体和尺寸。
-    -- 这一段每次 Install 都要跑：按钮对象跨热载复用，
-    -- 皮肤结构或脚本变了必须重建，否则外观停在上一版。
-    local anchor = _G.LFGBrowseFrameSendMessageButton
-    if type(anchor) == "table" then
-        local nb = st(f).bottom
-        if not nb then
-            nb = CreateFrame("Button", nil, f)
-            st(f).bottom = nb
-        end
-        nb:SetSize(anchor:GetSize())
-        -- 原生「发送信息」是三段式皮肤（左/中/右各切同一张贴图的不同区域，
-        -- 靠各自的 TexCoord 定位）。必须连 TexCoord 一起搬，只搬贴图 id
-        -- 会把整张图糊成一块，看起来完全不像原生——这是之前外观不对的根因。
-        --
-        -- 皮肤与文字都挂在「独立的容器 frame」上，不直接挂按钮：
-        -- 按钮对象跨热载复用，而 FontString 用 SetParent(nil) 清不掉，
-        -- 直接挂按钮会一层层叠出好几个字，颜色互相覆盖（用户反馈外观不对）。
-        -- 换容器 = 整体替换，重建时干净无残留。
-        -- 改动皮肤时把版本号 +1：按钮对象跨热载复用，靠版本号强制重建一次。
-        -- 判据要同时看版本号和 P.GEN（每次热载递增）：
-        -- 只看版本号的话，上一轮热载已经把版本号写进复用的按钮对象，
-        -- 这一轮会误判「无需重建」，改动根本没生效。
-        local NATIVE_SKIN_VERSION = 6
-        local skinKey = NATIVE_SKIN_VERSION .. ":" .. tostring(P.GEN)
-        if nb.jcSkinKey ~= skinKey then
-            nb.jcSkinKey = skinKey
-            -- 旧版自绘皮肤（framed）留下的纹理收掉，别和原生的叠在一起
-            if nb.jcBg then nb.jcBg:Hide() end
-            if nb.jcEdge then nb.jcEdge:Hide() end
-            -- 上一代容器整体隐藏（不清对象，只是不再显示）
-            if nb.jcSkin then nb.jcSkin:Hide() end
-            -- 清掉更早几代直接挂在按钮上的旧 FontString。
-            -- 它们跨热载留在按钮上（parent 已脱离但仍 visible），
-            -- 会和新字叠在一起，文字发虚、重影——用户反馈外观不对的另一半原因。
-            -- 注意顺序：先 Hide 再 SetParent(nil)，反过来的话对象脱离后
-            -- 就遍历不到了，Hide 不会生效。
-            for _, r in ipairs({ nb:GetRegions() }) do
-                if r:GetObjectType() == "FontString" then
-                    r:Hide()
-                    r:SetParent(nil)
-                end
-            end
-            -- 新容器：贴图与文字都归它管
-            local skin = CreateFrame("Frame", nil, nb)
-            skin:SetSize(anchor:GetSize())
-            skin:SetPoint("CENTER", nb, "CENTER", 0, 0)
-            -- 容器不能挡住按钮点击
-            skin:EnableMouse(false)
-            -- 层要够高：容器留在 BACKGROUND 层会被按钮自己的 BACKGROUND 纹理盖住，
-            -- 文字就看不见了。放到 HIGH 层，纹理在下、文字在上。
-            --（合法 strata 只有 BACKGROUND/LOW/MEDIUM/HIGH/DIALOG 等，没有 ARTWORK）
-            skin:SetFrameStrata("HIGH")
-            skin:SetFrameLevel((nb:GetFrameLevel() or 1) + 5)
-            nb.jcSkin = skin
-
-            -- 原样搬运原生按钮的三段 BACKGROUND（左/中/右）。
-            -- 原生用 anchor.Left / anchor.Middle / anchor.Right 三个字段直接引用，
-            -- GetRegions 的顺序不保证，所以按字段取最稳。
-            -- 每段必须连 TexCoord 一起搬：三段是同一张贴图的不同区域，
-            -- 只搬贴图 id 会把整张图糊成一块，外观完全不像原生。
-            local function copySeg(src)
-                if not src then return nil end
-                local t = skin:CreateTexture(nil, "BACKGROUND")
-                t:SetTexture(src:GetTexture())
-                local l, tt, r2, b, x1, x2, y1, y2 = src:GetTexCoord()
-                t:SetTexCoord(l, tt, r2, b, x1, x2, y1, y2)
-                local w, h = src:GetSize()
-                t:SetSize(w, h)
-                return t
-            end
-            local L = copySeg(anchor.Left)
-            local M = copySeg(anchor.Middle)
-            local R = copySeg(anchor.Right)
-            -- 左段贴左、右段贴右（宽度固定），中段在两者之间拉伸
-            if L then L:SetPoint("TOPLEFT", skin, "TOPLEFT", 0, 0); L:SetPoint("BOTTOMLEFT", skin, "BOTTOMLEFT", 0, 0) end
-            if R then R:SetPoint("TOPRIGHT", skin, "TOPRIGHT", 0, 0); R:SetPoint("BOTTOMRIGHT", skin, "BOTTOMRIGHT", 0, 0) end
-            if M and L and R then
-                M:SetPoint("TOPLEFT", L, "TOPRIGHT", 0, 0)
-                M:SetPoint("BOTTOMRIGHT", R, "BOTTOMLEFT", 0, 0)
-            elseif M then
-                M:SetPoint("TOPLEFT", skin, "TOPLEFT", 0, 0)
-                M:SetPoint("BOTTOMRIGHT", skin, "BOTTOMRIGHT", 0, 0)
-            end
-            nb.jcSkinTextures = { L, M, R }
-            -- 高亮纹理也搬：交给按钮引擎托管，
-            -- 它自动处理「悬停才显示、禁用时不显示」，不用自己写 OnEnter/OnLeave。
-            local hl = anchor:GetHighlightTexture()
-            if hl then
-                nb:SetHighlightTexture(hl:GetTexture())
-                local ht = nb:GetHighlightTexture()
-                if ht then
-                    local l, tt, r2, b, x1, x2, y1, y2 = hl:GetTexCoord()
-                    ht:SetTexCoord(l, tt, r2, b, x1, x2, y1, y2)
-                end
-            end
-            -- 文字也在容器里，跟皮肤同生共死
-            local t = skin:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-            t:SetPoint("CENTER", skin, "CENTER", 0, 0)
-            t:SetText("一键密语")
-            -- 原生「发送信息」启用时是金色 ARKai_T 15 号字，禁用时转灰
-            t:SetFont("Fonts\\ARKai_T.ttf", 15, "")
-            nb.jcText = t
-            nb.jcNativeTextObj = t
-        end
-        nb:ClearAllPoints()
-        nb:SetPoint("LEFT", anchor, "RIGHT", 6, 0)
-        -- 启用状态完全跟随原生「发送信息」：没选中队伍就是灰的、hover 没反应；
-        -- 选中队伍才亮起。不自己猜 hover 行，避免两套按钮状态不一致。
-        --
-        -- 每帧都从原生按钮实时读「当前该用哪张贴图、什么颜色」再同步过去，
-        -- 不做「状态变了才更新」的缓存判断：原生切状态时是换贴图 id
-        -- （灰 130824 ↔ 红 130828），跟着读最准，也最不容易和原生脱节。
-        nb:SetScript("OnUpdate", function(self)
-            local want = false
-            if type(anchor.IsEnabled) == "function" then
-                local ok, en = pcall(anchor.IsEnabled, anchor)
-                want = ok and en == true
-            end
-            if want then self:Enable() else self:Disable() end
-            -- 原生当前用的贴图 id（灰版 130824 / 红版 130828），TexCoord 不变
-            local src = type(anchor.Left) == "table" and anchor.Left:GetTexture() or nil
-            -- 纹理在皮肤容器上，不在按钮上（见上面的容器设计）
-            local skin = self.jcSkin
-            if skin then
-                for _, r in pairs({ skin:GetRegions() }) do
-                    if r and r:GetObjectType() == "Texture" and src then
-                        if r:GetTexture() ~= src then r:SetTexture(src) end
-                        r:SetVertexColor(1, 1, 1)
-                    end
-                end
-            end
-            -- 文字跟着原生走：启用金色、禁用灰色
-            local txt = self.jcText
-            if txt then
-                if want then
-                    txt:SetTextColor(1, 0.82, 0)
-                else
-                    txt:SetTextColor(0.5, 0.5, 0.5)
-                end
-            end
-        end)
-        -- 脚本每次安装都重设：热载换代后按钮对象是复用的，靠一堆一次性的
-        -- 守卫会让旧闭包（比如旧的目标选择逻辑）一直留在按钮上。
-        do
-            nb:SetScript("OnEnter", function(self)
-                GameTooltip:SetOwner(self, "ANCHOR_TOP")
-                GameTooltip:AddLine("一键密语", 1, 0.88, 0.55)
-                GameTooltip:AddLine("左键：给当前选中的那一队队长发密语，先弹确认。", 0.84, 0.82, 0.78, true)
-                GameTooltip:AddLine("右键：直接发最近用的一条密语，不弹确认。", 0.84, 0.82, 0.78, true)
-                GameTooltip:Show()
-            end)
-            nb:SetScript("OnLeave", function(self) GameTooltip:Hide() end)
-            nb:SetScript("OnClick", function(self, button)
-                -- 目标取原生列表「选中的那一行」，不猜鼠标位置、也不用最后悬停行：
-                -- 点底部按钮时鼠标已经离开卡片，猜出来的会是别的一队。
-                local frame = browse()
-                local sb = frame and frame.selectionBehavior
-                local node = sb and type(sb.GetFirstSelectedElementData) == "function"
-                    and sb:GetFirstSelectedElementData() or nil
-                local data = node and (type(node.GetData) == "function" and node:GetData() or node.data) or nil
-                local id = type(data) == "table" and data.resultID or nil
-                if type(id) ~= "number" then
-                    P.Say("先点选一行队伍，再点「一键密语」")
-                    return
-                end
-                -- 右键：不弹框，直接发（和行内「密语」按钮的右键一致）
-                if button == "RightButton" then
-                    H.QuickWhisper(id)
-                    return
-                end
-                local target, msg, isDefault = P.Data.PrepareWhisper(id)
-                if not target then
-                    P.Say("这一行拿不到队长名，未发送")
-                    return
-                end
-                H.ShowWhisperConfirm(target, msg, isDefault, id)
-            end)
-        end
-        nb:Show()
-    end
 
     local function onListingOrGroupChange()
         local frame = browse()
@@ -1494,6 +1310,258 @@ function H.Install()
             if event == "LFG_LIST_ACTIVE_ENTRY_UPDATE" or event == "GROUP_ROSTER_UPDATE" then
                 onListingOrGroupChange()
             end
+        end)
+    end
+    end -- firstInstall
+
+    -- 左下「发送信息」旁边的「一键密语」：功能同行内密语按钮（左键弹确认）
+    -- 原生皮肤完整时照搬三段纹理，被美化插件剥皮时自动回退自绘底框；
+    -- 整段包在 pcall 中，避免任何极端外观修改影响插件核心事件与筛选功能。
+    local anchor = _G.LFGBrowseFrameSendMessageButton
+    if type(anchor) == "table" then
+        pcall(function()
+            local nb = st(f).bottom
+            if not nb then
+                nb = CreateFrame("Button", nil, f)
+                st(f).bottom = nb
+            end
+            nb:SetSize(anchor:GetSize())
+            local NATIVE_SKIN_VERSION = 7
+            local skinKey = NATIVE_SKIN_VERSION .. ":" .. tostring(P.GEN)
+            if nb.jcSkinKey ~= skinKey then
+                -- 旧版自绘皮肤（framed）留下的纹理收掉，别和原生的叠在一起
+                if nb.jcBg then nb.jcBg:Hide() end
+                if nb.jcEdge then nb.jcEdge:Hide() end
+                -- 上一代容器整体隐藏（不清对象，只是不再显示）
+                if nb.jcSkin then nb.jcSkin:Hide() end
+                -- 清掉更早几代直接挂在按钮上的旧 FontString。
+                for _, r in ipairs({ nb:GetRegions() }) do
+                    if r:GetObjectType() == "FontString" then
+                        r:Hide()
+                        r:SetParent(nil)
+                    end
+                end
+                -- 新容器：贴图与文字都归它管
+                local skin = CreateFrame("Frame", nil, nb)
+                skin:SetSize(anchor:GetSize())
+                skin:SetPoint("CENTER", nb, "CENTER", 0, 0)
+                skin:EnableMouse(false)
+                skin:SetFrameStrata("HIGH")
+                skin:SetFrameLevel((nb:GetFrameLevel() or 1) + 5)
+                nb.jcSkin = skin
+
+                -- 原样搬运原生按钮的三段 BACKGROUND（左/中/右），缺失或无贴图则返回 nil。
+                local function copySeg(src)
+                    if type(src) ~= "table" or type(src.GetTexture) ~= "function" then return nil end
+                    local tex = src:GetTexture()
+                    if tex == nil then return nil end
+                    local t = skin:CreateTexture(nil, "BACKGROUND")
+                    t:SetTexture(tex)
+                    if type(src.GetTexCoord) == "function" then
+                        local okC, l, tt, r2, b, x1, x2, y1, y2 = pcall(src.GetTexCoord, src)
+                        if okC and type(l) == "number" then
+                            t:SetTexCoord(l, tt, r2, b, x1, x2, y1, y2)
+                        end
+                    end
+                    if type(src.GetSize) == "function" then
+                        local okS, w, h = pcall(src.GetSize, src)
+                        if okS and type(w) == "number" and type(h) == "number" and w > 0 and h > 0 then
+                            t:SetSize(w, h)
+                        end
+                    end
+                    return t
+                end
+                local L = copySeg(anchor.Left)
+                local M = copySeg(anchor.Middle)
+                local R = copySeg(anchor.Right)
+                if L and M and R then
+                    L:SetPoint("TOPLEFT", skin, "TOPLEFT", 0, 0)
+                    L:SetPoint("BOTTOMLEFT", skin, "BOTTOMLEFT", 0, 0)
+                    R:SetPoint("TOPRIGHT", skin, "TOPRIGHT", 0, 0)
+                    R:SetPoint("BOTTOMRIGHT", skin, "BOTTOMRIGHT", 0, 0)
+                    M:SetPoint("TOPLEFT", L, "TOPRIGHT", 0, 0)
+                    M:SetPoint("BOTTOMRIGHT", R, "BOTTOMLEFT", 0, 0)
+                    nb.jcNativeSegs = { L, M, R }
+                else
+                    if L then L:Hide() end
+                    if M then M:Hide() end
+                    if R then R:Hide() end
+                    nb.jcNativeSegs = nil
+                end
+                nb.jcSkinTextures = nb.jcNativeSegs
+
+                -- 轻量自绘回退底框（默认隐藏；当原生按钮被美化插件剥皮时自动显示）
+                local fbBg = skin:CreateTexture(nil, "BACKGROUND")
+                fbBg:SetTexture(WHITE)
+                fbBg:SetAllPoints(skin)
+                fbBg:Hide()
+                local function makeEdge(p1, r1, p2, r2, w, h)
+                    local line = skin:CreateTexture(nil, "BORDER")
+                    line:SetTexture(WHITE)
+                    line:SetPoint(p1, skin, r1, 0, 0)
+                    line:SetPoint(p2, skin, r2, 0, 0)
+                    if w then line:SetWidth(w) end
+                    if h then line:SetHeight(h) end
+                    line:Hide()
+                    return line
+                end
+                nb.jcFallback = {
+                    bg = fbBg,
+                    lines = {
+                        makeEdge("TOPLEFT", "TOPLEFT", "TOPRIGHT", "TOPRIGHT", nil, 1),
+                        makeEdge("BOTTOMLEFT", "BOTTOMLEFT", "BOTTOMRIGHT", "BOTTOMRIGHT", nil, 1),
+                        makeEdge("TOPLEFT", "TOPLEFT", "BOTTOMLEFT", "BOTTOMLEFT", 1, nil),
+                        makeEdge("TOPRIGHT", "TOPRIGHT", "BOTTOMRIGHT", "BOTTOMRIGHT", 1, nil),
+                    },
+                }
+
+                -- 高亮纹理：贴图 -> Atlas -> 轻量纯色三级回退，绝不传 nil 给 SetHighlightTexture
+                local hl = type(anchor.GetHighlightTexture) == "function" and anchor:GetHighlightTexture() or nil
+                local hlDone = false
+                local hlTex = hl and type(hl.GetTexture) == "function" and hl:GetTexture() or nil
+                if hlTex ~= nil then
+                    local ok = pcall(nb.SetHighlightTexture, nb, hlTex)
+                    if ok then
+                        local ht = nb:GetHighlightTexture()
+                        if ht and type(hl.GetTexCoord) == "function" then
+                            local okC, l, tt, r2, b, x1, x2, y1, y2 = pcall(hl.GetTexCoord, hl)
+                            if okC and type(l) == "number" then
+                                pcall(ht.SetTexCoord, ht, l, tt, r2, b, x1, x2, y1, y2)
+                            end
+                        end
+                        hlDone = true
+                    end
+                end
+                if not hlDone and hl and type(hl.GetAtlas) == "function" then
+                    local okA, atlas = pcall(hl.GetAtlas, hl)
+                    if okA and type(atlas) == "string" and atlas ~= "" then
+                        pcall(nb.SetHighlightTexture, nb, WHITE, "ADD")
+                        local ht = nb:GetHighlightTexture()
+                        if ht and type(ht.SetAtlas) == "function" and pcall(ht.SetAtlas, ht, atlas) then
+                            hlDone = true
+                        end
+                    end
+                end
+                if not hlDone then
+                    pcall(nb.SetHighlightTexture, nb, WHITE, "ADD")
+                    local ht = nb:GetHighlightTexture()
+                    if ht then
+                        ht:SetAllPoints(nb)
+                        ht:SetVertexColor(1, 0.92, 0.72, 0.18)
+                    end
+                end
+
+                -- 文字也在容器里，继承当前客户端字体
+                local t = skin:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+                t:SetPoint("CENTER", skin, "CENTER", 0, 0)
+                t:SetText("一键密语")
+                local fontPath = t:GetFont()
+                if fontPath then
+                    t:SetFont(fontPath, 15, "")
+                else
+                    t:SetFont("Fonts\\ARKai_T.ttf", 15, "")
+                end
+                nb.jcText = t
+                nb.jcNativeTextObj = t
+                nb.jcSkinKey = skinKey
+            end
+            nb:ClearAllPoints()
+            nb:SetPoint("LEFT", anchor, "RIGHT", 6, 0)
+            -- 启用状态与皮肤呈现实时跟随原生「发送信息」：
+            -- 原生三段贴图存在且可见时照搬，被换肤插件剥皮或隐藏时自动切换自绘底框。
+            nb:SetScript("OnUpdate", function(self)
+                local want = false
+                if type(anchor.IsEnabled) == "function" then
+                    local ok, en = pcall(anchor.IsEnabled, anchor)
+                    want = ok and en == true
+                end
+                if want then self:Enable() else self:Disable() end
+
+                local leftObj = anchor.Left
+                local src = type(leftObj) == "table" and type(leftObj.GetTexture) == "function" and leftObj:GetTexture() or nil
+                local leftShown = type(leftObj) == "table" and (type(leftObj.IsShown) ~= "function" or leftObj:IsShown() ~= false)
+                local useNative = (src ~= nil) and leftShown and type(self.jcNativeSegs) == "table"
+
+                if useNative then
+                    for _, r in ipairs(self.jcNativeSegs) do
+                        if r then
+                            r:Show()
+                            if r:GetTexture() ~= src then r:SetTexture(src) end
+                            r:SetVertexColor(1, 1, 1)
+                        end
+                    end
+                    local fb = self.jcFallback
+                    if fb then
+                        fb.bg:Hide()
+                        for _, line in ipairs(fb.lines) do line:Hide() end
+                    end
+                else
+                    if type(self.jcNativeSegs) == "table" then
+                        for _, r in ipairs(self.jcNativeSegs) do
+                            if r then r:Hide() end
+                        end
+                    end
+                    local fb = self.jcFallback
+                    if fb then
+                        if want then
+                            fb.bg:SetVertexColor(0.38, 0.08, 0.08, 0.92)
+                            for _, line in ipairs(fb.lines) do
+                                line:SetVertexColor(0.62, 0.50, 0.28, 0.90)
+                                line:Show()
+                            end
+                        else
+                            fb.bg:SetVertexColor(0.16, 0.16, 0.16, 0.90)
+                            for _, line in ipairs(fb.lines) do
+                                line:SetVertexColor(0.35, 0.35, 0.35, 0.80)
+                                line:Show()
+                            end
+                        end
+                        fb.bg:Show()
+                    end
+                end
+
+                -- 文字跟着原生走：启用金色、禁用灰色
+                local txt = self.jcText
+                if txt then
+                    if want then
+                        txt:SetTextColor(1, 0.82, 0)
+                    else
+                        txt:SetTextColor(0.5, 0.5, 0.5)
+                    end
+                end
+            end)
+            -- 脚本每次安装都重设：热载换代后按钮对象是复用的
+            nb:SetScript("OnEnter", function(self)
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                GameTooltip:AddLine("一键密语", 1, 0.88, 0.55)
+                GameTooltip:AddLine("左键：给当前选中的那一队队长发密语，先弹确认。", 0.84, 0.82, 0.78, true)
+                GameTooltip:AddLine("右键：直接发最近用的一条密语，不弹确认。", 0.84, 0.82, 0.78, true)
+                GameTooltip:Show()
+            end)
+            nb:SetScript("OnLeave", function(self) GameTooltip:Hide() end)
+            nb:SetScript("OnClick", function(self, button)
+                local frame = browse()
+                local sb = frame and frame.selectionBehavior
+                local node = sb and type(sb.GetFirstSelectedElementData) == "function"
+                    and sb:GetFirstSelectedElementData() or nil
+                local data = node and (type(node.GetData) == "function" and node:GetData() or node.data) or nil
+                local id = type(data) == "table" and data.resultID or nil
+                if type(id) ~= "number" then
+                    P.Say("先点选一行队伍，再点「一键密语」")
+                    return
+                end
+                if button == "RightButton" then
+                    H.QuickWhisper(id)
+                    return
+                end
+                local target, msg, isDefault = P.Data.PrepareWhisper(id)
+                if not target then
+                    P.Say("这一行拿不到队长名，未发送")
+                    return
+                end
+                H.ShowWhisperConfirm(target, msg, isDefault, id)
+            end)
+            nb:Show()
         end)
     end
     return true
