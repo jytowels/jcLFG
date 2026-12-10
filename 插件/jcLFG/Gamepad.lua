@@ -1228,15 +1228,35 @@ end
 
 local function hookBrowse()
     local f = _G.LFGParentFrame
-    if type(f) ~= "table" or type(f.HookScript) ~= "function" then return false end
-    -- HookScript 摘不掉，所以不能靠「挂过就不再挂」的标记：那样热载后永远是第一代的闭包在跑，
-    -- 它驱动的是第一代那个已经废弃的面板。改成每代都挂一个，只有本代的那个会执行。
-    -- 代数必须由闭包自己捕获成局部变量：存在 frame 上会被后一代改写，老闭包就又能通过了。
+    if type(f) ~= "table" or type(f.IsShown) ~= "function" then return false end
+    -- 1.3.6：**不再往 LFGParentFrame 挂 OnShow 脚本钩子**。
+    -- 这是文件头那条根因①在 Gamepad 里的残留：暴雪帧上的 insecure 脚本钩子会把整条
+    -- OnShow 分发链（包括暴雪自己的函数体）弄脏，之后暴雪在列表排序里比较机密值
+    -- （hasSelf）就被拒 —— 报「secret boolean ... execution tainted by 'jcLFG'」。
+    -- 改成插件自己的观察：每 0.3 秒读一次可见性，只在「刚打开」那一刻跟进。
+    if type(C_Timer) ~= "table" or type(C_Timer.NewTicker) ~= "function" then return false end
     local myGen = _G.jcLFGGen
-    f:HookScript("OnShow", function()
-        if myGen ~= _G.jcLFGGen then return end
-        local g = currentGamepad()
-        if g and g.OnBrowseShown then g.OnBrowseShown() end
+    -- 同一代只挂一个观察者（G.Install 每次切模式都会调到这里）；
+    -- 换代后上一代的自己会取消，新的再挂一个。标记写在我们自建的面板上，不碰暴雪帧。
+    if type(panel) == "table" then
+        if panel.jcBrowseGen == myGen then return true end
+        panel.jcBrowseGen = myGen
+    end
+    local was = f:IsShown() == true
+    local ticker = C_Timer.NewTicker(0.3, function()
+        -- 热载换代后上一代的观察者自动退休
+        if myGen ~= _G.jcLFGGen then
+            if ticker and ticker.Cancel then ticker:Cancel() end
+            return
+        end
+        local ok, shown = pcall(f.IsShown, f)
+        local now = ok and shown == true
+        if now == was then return end
+        was = now
+        if now then
+            local g = currentGamepad()
+            if g and g.OnBrowseShown then g.OnBrowseShown() end
+        end
     end)
     return true
 end

@@ -2,6 +2,19 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · version 号遵循 `主.次.修`。
 
+## 1.3.6 — 修「排序时比较机密值」报错：构建链上不再留钩子（无限服 / Forever 1.60.1）
+
+2026-12-11
+
+### 修复
+
+- 修复 `Blizzard_LFGVanilla_Browse.lua:1362: attempt to compare local 'hasSelf1' (a secret boolean value, while execution tainted by 'jcLFG')`：撤掉三处把暴雪执行链弄脏的写法。
+  - 删掉 `C_LFGList.GetSearchResultInfo` 上的 `hooksecurefunc` post-hook。暴雪构建列表时每条结果都会调它，钩子一跑，同一条链就被标记成 jcLFG 的，紧接着排序比较 `hasSelf` 被拒。
+  - `Gamepad.lua` 里对 `LFGParentFrame` 的 `OnShow` 脚本钩子改为插件自己的 0.3 秒可见性观察（只读 `IsShown`，不写任何东西）。
+  - 结果行上的 `HookScript("OnEnter")` 与 `row.jcHover` 标记去掉；「当前行」改由 `IsMouseOver` 扫描 + `GetMouseFocus` 判断。
+- 右上角三个职责开关的句柄从 `LFGBrowseFrame.jcChips` 移到插件自己的状态表，不再往暴雪帧写字段。
+- `H.Rebuild` 只在检测到「干净」时才主动调原生 `UpdateResultList`；判不准（unknown）一律让路，由暴雪自己的事件建列表。
+
 ## 1.3.5 — 兼容 UI 美化/换肤插件下的「一键密语」按钮（无限服 / Forever 1.60.1）
 
 2026-12-09

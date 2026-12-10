@@ -14,7 +14,7 @@ local H = {}
 P.Hooks = H
 
 -- 与 jcLFG.toc 的 ## Version 手动保持一致；/jclfg 诊断 会打出来，方便玩家报错时对版本。
-local VERSION = "1.3.5"
+local VERSION = "1.3.6"
 
 local FONT = "GameFontNormalSmall"
 local WHITE = "Interface\\Buttons\\WHITE8X8"
@@ -442,10 +442,14 @@ end
 
 local function chip(f, spec)
     local key = spec.key
-    local b = f.jcChips and f.jcChips[key]
+    -- 1.3.6：句柄表放在插件自己的 st(f) 里，不往 LFGBrowseFrame 上写 `jcChips`
+    -- （根因②：往暴雪帧写字段会把它的执行链弄脏）。
+    local chips = st(f).chips
+    if not chips then chips = {} st(f).chips = chips end
+    local b = chips[key]
     if not b then
         b = CreateFrame("Button", nil, f)
-        f.jcChips[key] = b
+        chips[key] = b
     end
     local t = framed(b, { 17, 14 })
     t:SetText(spec.label)
@@ -512,9 +516,10 @@ end
 
 function H.RefreshChips()
     local f = browse()
-    if not f or not f.jcChips then return end
+    local chips = f and st(f).chips
+    if not chips then return end
     local s = P.Filter.Settings()
-    for key, b in pairs(f.jcChips) do
+    for key, b in pairs(chips) do
         local bg = b.jcBg
         if s[key] == true then
             b.jcText:SetTextColor(1, 0.86, 0.5)
@@ -999,11 +1004,10 @@ local function run(f)
         -- 聊天受限时 resultID 也可能是机密值：type() 仍返回 "number"，后面拿它当表 key 会报错。
         -- 这种行一律不碰（本来就让路给原生），别在皮肤这一层再炸一次。
         local usable = type(id) == "number" and not P.IsSecret(id)
-        if usable and row.HookScript and not row.jcHover then
-            -- one hook per row object; rows outlive a reload, so the flag does too
-            row.jcHover = true
-            row:HookScript("OnEnter", function(self) H.NoteHover(self) end)
-        end
+        -- 1.3.6：不在暴雪行上挂脚本钩子、也不往行上写 `jcHover` 标记。
+        -- 同属文件头根因①（往暴雪帧挂脚本 / 写字段把执行链弄脏）。
+        -- 「当前是哪一行」靠 H.CurrentRow 的 IsMouseOver 扫描 + GetMouseFocus，
+        -- 不再需要 OnEnter 记账。
         if usable then
             if not row:IsShown() then row:Show() end
             local r = P.Data.Result(id)
@@ -1083,8 +1087,11 @@ end
 function H.Rebuild()
     local f = browse()
     if not f or applying or type(f.UpdateResultList) ~= "function" then return end
-    -- 受限才跳过重建；判不准照样让原生建（否则列表空白、一直「刷新中」）。
-    if safeMode() or secretProbe(true) == "restricted" then
+    -- 1.3.6：主动调原生构建只在「确认干净」时做。
+    -- 这里是我们自己把原生 UpdateResultList 拉起来，栈上一定有 jcLFG：
+    -- 受限账号下它会一路带着我们的 taint 进 sort，比较 hasSelf 直接报错。
+    -- 判不准（unknown）就不主动建 —— 让路只是少一次即时刷新，列表仍由暴雪自己的事件建出来。
+    if safeMode() or secretProbe(true) ~= "clean" then
         if st(f).original then f.UpdateResultList = st(f).original end
         st(f).wrapped = nil
         return
@@ -1101,17 +1108,14 @@ end
 -- While the frame builds its list it asks the game for the results; answering with the
 -- ones that pass is the only filtering that leaves the scroll box untouched, because the
 -- game never binds a row for a listing that is not in the list.
--- 构建路径里的观察点只有这一个，而且只在确认干净之后才挂（受限账号里连 post-hook 都不挂）。
-local infoHooked = false
-local function ensureHooks(f)
-    if not infoHooked and type(C_LFGList) == "table" and type(C_LFGList.GetSearchResultInfo) == "function" then
-        infoHooked = true
-        hooksecurefunc(C_LFGList, "GetSearchResultInfo", function()
-            if applying then return end
-            H.Schedule()
-        end)
-    end
-end
+-- 1.3.6：这里原来挂了 `hooksecurefunc(C_LFGList, "GetSearchResultInfo")`，撤掉了。
+-- 理由（1.3.6 报错栈）：暴雪构建列表时每条结果都会调 GetSearchResultInfo，
+-- post-hook 一跑，**同一条执行链**就被 jcLFG 弄脏；紧接着 UpdateResultList 里的
+-- LFGBrowseUtil_SortSearchResults 要比较 hasSelf，于是报
+-- 「attempt to compare local 'hasSelf1' (a secret boolean value, while execution tainted by 'jcLFG')」。
+-- 这个 hook 只是「原生读完信息后催一次刷新」，功能上由 LFG_LIST_* 事件 + watchFrame 覆盖，
+-- 删掉不损失功能，换来构建链上一行 jcLFG 代码都不出现（与文件头根因①同一个道理）。
+-- 结论：构建路径上不再挂任何钩子。
 
 -- 面板开合：**不再往暴雪帧挂 OnShow/OnHide** —— 那正是报错的成因（见文件头根因①）。
 -- 改成插件自己的 0.5 秒观察：只读 IsShown()，不往暴雪帧写任何东西，也不可能进构建。
@@ -1258,7 +1262,6 @@ function H.WrapBuild(f)
     f.UpdateResultList = wrapped
     st(f).wrapped = wrapped
     st(f).wrapGen = P.GEN
-    ensureHooks(f)
 end
 
 -- Hooks ----------------------------------------------------------------
@@ -1279,8 +1282,9 @@ function H.Install()
     -- 这一句与机密值无关，任何账号都要跑。
     watchFrame(f)
 
-    -- 1.3.3：GetSearchResultInfo 的 post-hook 在 H.WrapBuild → ensureHooks 里，
-    -- 只在「确认干净」之后挂；OnShow/OnHide 已经整个撤掉，换成 watchFrame。
+    -- 1.3.6：构建路径上的 post-hook 已彻底撤掉（GetSearchResultInfo 那个），
+    -- OnShow/OnHide 也早就不挂，换成了 watchFrame。暴雪的构建链里现在只有一处
+    -- 「换 GetFilteredSearchResults」，而且只在 secretProbe 判 clean 之后。
 
     -- anything left hidden by an older build goes back
     -- 受限（或判不准）时连这一下都不做：Show() 也是往暴雪的行里写，让路就让干净。
